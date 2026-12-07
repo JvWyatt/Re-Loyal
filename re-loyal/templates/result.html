@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="result-wrap">
+{% if error %}
+  <div class="panel result"><p class="eyebrow">NO SE COMPLETÓ LA OPERACIÓN</p><h1>No pudimos preparar la tarjeta</h1><p class="error" role="alert">{{ error }}</p><a class="button" href="{{ url_for('index') }}">Volver al formulario</a><p class="hint">Si Google llegó a crear recursos, pueden permanecer en su consola. Reenviar el mismo formulario conserva el objeto; abrir un formulario nuevo asigna otro identificador.</p></div>
+{% else %}
+  <div class="panel result"><p class="eyebrow">{{ 'ENLACE GENERADO' if link else 'PRUEBA LOCAL' }}</p><h1>Tarjeta {{ 'preparada' if link else 'DEMO preparada' }}</h1>
+    <p>{{ 'Las solicitudes REST fueron aceptadas. El usuario debe abrir el enlace y completar el proceso en Google Wallet.' if link else 'Esta tarjeta es una prueba local. No se ha emitido ningún pase en Google Wallet.' }}</p>
+    <article class="loyalty-card result-card" id="preview-card" data-primary="{{ card.primary }}" data-secondary="{{ card.secondary }}">
+      <div class="card-top"><span class="card-symbol">✦</span><span class="card-tag">{{ 'PREPARADA' if link else 'DEMO' }}</span></div><h3>{{ card.business }}</h3><p>{{ card.description }}</p>
+      <div class="reward"><small>RECOMPENSA · {{ card.stamps }} SELLOS</small><h4>{{ card.reward }}</h4></div>
+      <div class="card-bottom"><div><small>TITULAR</small><strong>{{ card.customer }}</strong></div><img class="qr" src="{{ qr }}" alt="QR con el identificador único del cliente"></div>
+    </article>
+    {% if link %}<p class="success" role="status">Enlace de Google Wallet generado. No se ha confirmado que la tarjeta haya sido agregada.</p><a class="wallet-button" href="{{ link }}" target="_blank" rel="noopener noreferrer"><img src="{{ url_for('static', filename='images/add-to-wallet-button.png') }}" alt="Add to Google Wallet"></a>
+    {% else %}<p class="warning" role="status">DEMO: no hay enlace de Google Wallet. No se ha contactado con Google.</p>{% endif %}
+    <details><summary>Identificadores generados por el servidor</summary><dl class="ids">{% for key, value in ids.items() %}<dt>{{ key }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details>
+    <p class="hint">No se almacena la tarjeta ni el correo en una base de datos. Guarda el enlace si deseas conservarlo; no lo compartas públicamente.</p><a href="{{ url_for('index') }}" class="back-link">← Crear otra tarjeta</a>
+  </div>
+{% endif %}
+{% include 'diagnostic.html' %}
+</section>
+{% endblock %}

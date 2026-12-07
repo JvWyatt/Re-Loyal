@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RE-LOYAL · Fidelización digital</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</head>
+<body>
+  <header class="header"><a class="brand" href="{{ url_for('index') }}"><span class="brand-icon">R↗</span> RE-LOYAL</a>
+    <nav aria-label="Principal"><a href="{{ url_for('index') }}">Crear tarjeta</a><a href="#diagnostic">Conexión Wallet</a></nav>
+    <span class="status"><i></i>{{ 'REAL · Configurado' if diagnostic.ready else 'DEMO' if diagnostic.mode == 'demo' else 'REAL · Pendiente' }}</span>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+  <footer>RE-LOYAL <span>Una nueva forma de hacer que vuelvan.</span><small>Versión experimental · Ejecución local</small></footer>
+</body>
+</html>

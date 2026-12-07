@@ -1,0 +1,7 @@
+<section class="diagnostic panel" id="diagnostic"><h2>Conexión con Google Wallet</h2>
+  <dl><div><dt>Modo de aplicación</dt><dd>{{ diagnostic.mode|upper }}</dd></div><div><dt>Issuer ID</dt><dd>{{ 'Configurado' if diagnostic.issuer_configured else 'Pendiente' }}</dd></div><div><dt>Archivo de credenciales</dt><dd>{{ 'Detectado' if diagnostic.credentials_detected else 'Pendiente' }}</dd></div><div><dt>Integración</dt><dd>{{ 'Lista para intentar conexión' if diagnostic.ready else 'No disponible' }}</dd></div></dl>
+  <p class="hint">{{ diagnostic.authorization }}</p>
+  {% if diagnostic.mode == 'real' %}<p class="warning">Prueba real con Google. Sin acceso de publicación puedes probar con cuentas Admin, Developer o usuarios de prueba autorizados en la consola del emisor.</p>{% endif %}
+  {% if diagnostic.mode == 'demo' %}<p class="warning">Google Wallet no está activo en esta aplicación. No se emiten tarjetas reales ni enlaces de Wallet.</p>{% endif %}
+  {% if diagnostic.issues %}<ul class="hint">{% for issue in diagnostic.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}
+</section>
