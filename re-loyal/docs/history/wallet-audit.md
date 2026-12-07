@@ -1,4 +1,4 @@
-# Auditoría y preparación de RE-LOYAL
+# Registro histórico: auditoría y preparación de Wallet (antes de la reorganización)
 
 ## Estado final: qué está verificado y qué no
 

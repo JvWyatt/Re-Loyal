@@ -1,0 +1,37 @@
+{% extends 'platform/base.html' %}
+{% block content %}
+<div class="heading"><div><h1>Clientes</h1><p class="muted">Encuentra a quién ayudar a dar el próximo paso.</p></div><a class="button" href="/business/scan">Dar sellos</a></div>
+<section class="panel">
+  <p><strong>Total de sellos del programa: {{ goal }}</strong></p>
+  {% if not published %}<p class="hint">El programa todavía no está publicado. Se muestra la meta del borrador; no hay tarjetas activas hasta publicarlo.</p>{% endif %}
+  <form class="filter-bar" method="get" data-remaining-filter>
+    <label>Buscar<input name="q" value="{{ query }}" placeholder="Nombre, teléfono o código"></label>
+    <label>Google Wallet<select name="wallet"><option value="all" {{ 'selected' if wallet=='all' }}>Todos</option><option value="saved" {{ 'selected' if wallet=='saved' }}>Pase guardado</option><option value="not_saved" {{ 'selected' if wallet=='not_saved' }}>Guardado no confirmado</option></select></label>
+    <label>Sellos faltantes<select name="comparison">{% for key,label in segments.items() %}<option value="{{ key }}" {{ 'selected' if segment==key }}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Cantidad<input type="number" min="0" max="{{ goal }}" step="1" name="amount" value="{{ amount }}" inputmode="numeric" aria-label="Cantidad mínima o exacta de sellos faltantes"></label>
+    <label data-maximum {{ 'hidden' if segment!='between' }}>y<input type="number" min="0" max="{{ goal }}" step="1" name="maximum" value="{{ maximum }}" inputmode="numeric" aria-label="Cantidad máxima de sellos faltantes"></label>
+    <button class="secondary">Aplicar</button><a href="{{ url_for('business.customers') }}" data-clear-filter>Limpiar filtro</a>
+  </form>
+  <p class="hint">Deja la cantidad vacía para ver todos. Los rangos incluyen ambos extremos. Una recompensa ya canjeada no coincide con un filtro de sellos faltantes.</p>
+  <p class="hint">«Pase guardado» usa la confirmación de Google, no el clic en el botón. Quienes no tienen guardado confirmado no reciben mensajes Wallet; WhatsApp queda para una implementación futura y todavía no envía.</p>
+</section>
+<form method="post" action="{{ url_for('business.review_message') }}" id="wallet-message-form" data-selection-key="{{ selection_key }}" data-available="{{ available }}" data-real="{{ 'yes' if mode=='real' else 'no' }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="selection_token" value="{{ selection_token }}"><input type="hidden" name="selection_mode" value="explicit">
+   <div data-selection-inputs></div>
+  <section class="panel"><div class="heading"><div aria-live="polite"><strong>{{ total }}</strong> clientes en total · <strong>{{ matching }}</strong> coinciden · <strong>{{ available }}</strong> elegibles · <strong data-selection-count>0</strong> seleccionados</div></div>
+  <div class="heading"><label class="check"><input type="checkbox" data-select-all {{ 'disabled' if not available }}> Seleccionar todos los elegibles ({{ available }}, todas las páginas)</label><button type="button" class="secondary" data-deselect-all>Deseleccionar todos</button></div>
+  <p class="hint" data-selection-readiness role="status">Marca las casillas para elegir destinatarios.</p>
+  {% if not available %}<p class="hint">Puedes seleccionar clientes individualmente. Para enviar por Google Wallet necesitan tener el pase guardado.</p>{% endif %}
+  {% if mode!='real' %}<p class="hint">Modo DEMO: puedes revisar la selección de pases elegibles, pero no enviar. No se simulan notificaciones.</p>{% endif %}
+  <div class="table-scroll"><table class="customer-table"><thead><tr><th><span class="sr-only">Seleccionar</span></th><th>Cliente</th><th>Sellos</th><th>Recompensa</th><th>Google Wallet</th><th>Acciones</th></tr></thead><tbody>
+  {% for c in cards %}<tr><td class="selection-cell"><input type="checkbox" data-recipient value="{{ c.id }}" data-eligible="{{ 'yes' if eligible(c) else 'no' }}" aria-label="Seleccionar a {{ c.name }}"></td><td class="customer-cell"><strong>{{ c.name }}</strong><small>{{ c.phone }}</small></td><td data-label="Sellos">{{ c.stamps }} de {{ c.goal }} sellos · {{ 'Canjeada' if c.redeemed else 'Faltan ' ~ (c.goal-c.stamps) }}</td><td data-label="Recompensa">{{ 'Ya canjeada' if c.redeemed else ('Pendiente de canje' if c.stamps>=c.goal else 'Tarjeta activa') }}</td><td class="wallet-cell"><small>{{ 'Guardada · lista para mensajes' if eligible(c) else 'Guardado no confirmado · WhatsApp futuro' }}</small></td><td class="actions-cell"><a href="{{ url_for('business.scan',code=c.id) }}">Ver tarjeta →</a><a class="danger-link" href="{{ url_for('business.delete_customer',cid=c.id) }}">Eliminar</a></td></tr>
+  {% else %}<tr><td colspan="6">No hay clientes con este filtro.</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if pages>1 %}<nav class="heading" aria-label="Páginas de clientes">{% if page>1 %}<a href="{{ links[page-1] }}" data-customer-page>Anterior</a>{% endif %}<span>Página {{ page }} de {{ pages }}</span>{% if page<pages %}<a href="{{ links[page+1] }}" data-customer-page>Siguiente</a>{% endif %}</nav>{% endif %}</section>
+  <details class="panel" data-composer><summary>Enviar un mensaje por Google Wallet</summary>
+    <div class="message-composer"><label>Título<input name="header" maxlength="28" required></label><label>Mensaje<textarea name="body" maxlength="160" required></textarea></label><p class="hint">Destinatarios: pases guardados. Máximo 3 avisos por pase en 24 h y 10 mensajes en el pase. Google controla la notificación; aceptación no confirma recepción.</p><button data-review-message disabled>Revisar antes de enviar →</button></div>
+    <p class="hint">No se exige una casilla adicional de permiso Wallet. Los avisos dependen de Google y de los ajustes del teléfono. WhatsApp y Apple Wallet no están integrados.</p>
+  </details>
+</form>
+{% if campaigns %}<details class="panel"><summary>Mensajes anteriores</summary>{% for c in campaigns %}<a class="list-row" href="{{ url_for('business.message',campaign=c.id) }}"><span>{{ c.header }}<small>{{ c.created_at[:10] }}</small></span><span>{{ c.accepted or 0 }}/{{ c.recipients }} aceptados por Google →</span></a>{% endfor %}</details>{% endif %}
+{% endblock %}

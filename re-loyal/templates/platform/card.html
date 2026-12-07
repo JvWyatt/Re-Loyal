@@ -1,0 +1,10 @@
+{% extends 'platform/base.html' %}{% block content %}
+<div class="consumer narrow"><h1>Hola, {{ card.name }}.</h1><p class="muted">{{ '¡Recompensa entregada!' if card.redeemed else ('¡Tu recompensa está lista!' if card.stamps>=card.goal else 'Tu próxima recompensa, más cerca.') }}</p>
+{% include 'platform/preview.html' %}
+<section class="panel center"><p>Muéstralo al negocio para recibir tu sello.</p><progress max="{{ card.goal }}" value="{{ card.stamps }}" aria-label="Progreso de sellos"></progress><p>{{ card.stamps }} de {{ card.goal }} sellos · {{ program.reward }}</p>{% if card.cycle>1 %}<small>Ciclo {{ card.cycle }}</small>{% endif %}
+{% if link %}<a class="wallet-button" href="{{ link }}" target="_blank" rel="noopener"><img src="{{ url_for('static',filename='images/add-to-wallet-button.png') }}" alt="Agregar a Google Wallet" width="240"></a>{% else %}<p class="hint">{{ 'En esta prueba local no se emiten pases de Google Wallet.' if mode=='demo' else 'Tu tarjeta está creada. Google Wallet está pendiente de preparación o actualización.' }}</p>{% endif %}
+{% if card.wallet_error %}<p class="warning">{{ card.wallet_error }}</p>{% endif %}
+<div class="actions"><a href="{{ url_for('customer.download',slug=slug) }}">Descargar tarjeta</a><a href="{{ url_for('customer.profile',slug=slug) }}">Mis datos y mensajes</a></div>
+{% if mode=='real' %}<details><summary>Comprobar Google Wallet</summary><p class="hint">{{ 'Google confirmó que agregaste el pase.' if card.has_users else 'Google todavía no confirmó el guardado.' }}</p><form method="post" action="{{ url_for('customer.wallet',slug=slug) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Actualizar y comprobar</button></form><small class="url">{{ card.id }}</small></details>{% endif %}</section>
+{% if recovery %}<details class="panel" open><summary>Guarda tu acceso privado</summary><p class="hint">Recupera tu tarjeta con tu teléfono y este código. No lo compartas ni lo muestres al negocio.</p><code class="secret">{{ recovery }}</code></details>{% endif %}<p class="hint">{{ program.conditions }}</p></div>
+{% endblock %}

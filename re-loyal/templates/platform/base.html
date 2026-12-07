@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <meta name="business-context" content="{{ managed_business.id if managed_business else '' }}">
+  <title>{% block title %}RE-LOYAL · Fidelización{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static',filename='images/RL.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/platform.css') }}">
+  <script defer src="{{ url_for('static',filename='js/platform.js') }}"></script>
+</head>
+{% set management = user and not request.path.startswith('/p/') %}
+<body class="{{ 'workspace' if management }}">
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <header class="app-header">
+    <div class="header-brand">
+      {% if management %}<button type="button" class="menu-toggle" data-menu-open aria-controls="navigation-menu" aria-expanded="false" aria-label="Abrir menú"><span class="hamburger" aria-hidden="true"><i></i><i></i><i></i></span></button>{% endif %}
+      <a class="brand" href="/"><img class="platform-logo" src="{{ url_for('static',filename='images/RL.png') }}" alt="" width="44" height="44"><span>RE-LOYAL</span></a>
+    </div>
+    {% if management and managed_business %}
+    <div class="business-identity"><img src="{{ managed_business.logo }}" alt="" width="38" height="38"><span>{{ managed_business.name }}</span></div>
+    {% elif management %}<span class="header-label">Administración de locales</span>{% endif %}
+  </header>
+  {% if management %}
+  <dialog class="menu-drawer" id="navigation-menu" aria-labelledby="menu-title">
+    <div class="heading"><h2 id="menu-title">Tu espacio</h2><button type="button" class="quiet" data-menu-close aria-label="Cerrar menú">Cerrar ×</button></div>
+    {% if managed_business %}<div class="business-identity"><img src="{{ managed_business.logo }}" alt="" width="44" height="44"><strong>{{ managed_business.name }}</strong></div>{% endif %}
+    <nav aria-label="Navegación principal">
+      {% if user.role=='admin' and not admin_managing %}<a href="/admin/" aria-current="page">Locales</a>
+      {% else %}
+      {% for group,links in [('Día a día',[('/business/','Resumen'),('/business/customers','Clientes y mensajes'),('/business/scan','Dar sellos')]),('Tu programa',[('/business/program','Tarjeta y recompensa'),('/business/qr','Compartir programa')]),('Preferencias',[('/business/settings','Ajustes')])] %}
+      <div class="nav-group"><p>{{ group }}</p>{% for path,label in links %}<a href="{{ path }}" {% if request.path==path %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>
+      {% endfor %}{% endif %}
+    </nav>
+    <div class="menu-account"><small>{{ user.email }}</small><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf_raw }}"><button class="quiet">Cerrar sesión</button></form></div>
+  </dialog>
+  {% endif %}
+  <main id="main">
+    {% if admin_managing %}<div class="support-context"><span>Administrando <strong>{{ managed_business.name }}</strong> · Cuenta de administrador</span><a href="/admin/">Volver a locales →</a></div>{% endif %}
+    {% if mode=='demo' or test_tools %}<div class="environment">{{ 'Pruebas locales · sin emisión Wallet' if mode=='demo' else 'Herramientas de pruebas habilitadas · Wallet REAL' }}</div>{% endif %}
+    {% for message in get_flashed_messages() %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
+    {% block content %}{% endblock %}
+    <footer>RE-LOYAL · Fidelización digital</footer>
+  </main>
+</body>
+</html>

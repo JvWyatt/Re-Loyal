@@ -11,6 +11,7 @@ from google.oauth2 import service_account
 from requests.exceptions import RequestException
 
 from services.jwt_service import save_link
+from domain.program import card_modules, class_modules
 
 BASE_URL = 'https://walletobjects.googleapis.com/walletobjects/v1'
 SCOPE = 'https://www.googleapis.com/auth/wallet_object.issuer'
@@ -18,6 +19,10 @@ SCOPE = 'https://www.googleapis.com/auth/wallet_object.issuer'
 
 class WalletError(Exception):
     """Mensaje seguro para el usuario; nunca incluye el cuerpo de Google."""
+
+
+class WalletMessageRejected(WalletError):
+    """Rechazo definitivo de addMessage; no confundir con un timeout incierto."""
 
 
 def payloads(card, ids, config):
@@ -116,12 +121,176 @@ class GoogleWallet:
             self.resource_data(response)
         return True
 
+    def sync_program(self, class_id, program, logo):
+        """Clase estable del tenant: crear o actualizar solo campos del programa."""
+        _, credentials = self.load_credentials()
+        body = {
+            'id': class_id, 'issuerName': program['business'], 'programName': program['name'],
+            'reviewStatus': 'UNDER_REVIEW', 'hexBackgroundColor': program['primary'],
+            'programLogo': {'sourceUri': {'uri': logo}},
+            'accountNameLabel': 'Titular', 'accountIdLabel': 'Tarjeta',
+            'textModulesData': class_modules(program),
+            'heroImage': None,
+        }
+        with self.authorized_session(credentials) as session:
+            resource = 'loyaltyClass/' + class_id
+            response = self.request(session, 'GET', resource, allowed=(404,))
+            if response.status_code == 404:
+                response = self.request(session, 'POST', 'loyaltyClass', body, allowed=(409,))
+                if response.status_code == 409:
+                    response = self.request(session, 'GET', resource)
+            else:
+                actual = self.resource_data(response)
+                if actual.get('id') != class_id:
+                    raise WalletError('Clase inesperada. No se modificó.')
+                fields = ('issuerName', 'programName')
+                # Comparar solo los campos que poseemos; Google normaliza colores
+                # y puede añadir metadatos a módulos e imágenes.
+                changed = any(actual.get(k) != body[k] for k in fields)
+                changed |= str(actual.get('hexBackgroundColor', '')).upper() != body['hexBackgroundColor'].upper()
+                modules = actual.get('textModulesData') or []
+                if not isinstance(modules, list) or any(not isinstance(m, dict) for m in modules):
+                    raise WalletError('Google devolvió módulos inválidos. No se actualizó la clase.')
+                changed |= [{k: m.get(k) for k in ('id', 'header', 'body')} for m in modules] != body['textModulesData']
+                actual_logo = actual.get('programLogo') or {}
+                if not isinstance(actual_logo, dict) or not isinstance(actual_logo.get('sourceUri', {}), dict):
+                    raise WalletError('Google devolvió un logotipo inválido. No se actualizó la clase.')
+                changed |= actual_logo.get('sourceUri', {}).get('uri') != logo
+                changed |= bool(actual.get('heroImage'))
+                if changed:
+                    response = self.request(session, 'PATCH', resource, body)
+            data = self.resource_data(response)
+            if data.get('id') != class_id:
+                raise WalletError('Clase inesperada. No se confirmó la publicación.')
+            if str(data.get('reviewStatus', '')).replace('_', '').lower() != 'approved':
+                raise WalletError('Clase pendiente de aprobación. Revisa Google Wallet Console y reintenta.')
+            if str(data.get('hexBackgroundColor', '')).upper() != program['primary'].upper():
+                raise WalletError('Google no confirmó el color publicado. Reintenta la actualización.')
+
+    def sync_card(self, class_id, object_id, card, program, hero_url='', public_url=''):
+        """PATCH idempotente del mismo objeto; hasUsers proviene exclusivamente de Google."""
+        _, credentials = self.load_credentials()
+        body = {'id': object_id, 'classId': class_id, 'state': 'ACTIVE',
+                'accountName': card['name'], 'accountId': card['id'],
+                'barcode': {'type': 'QR_CODE', 'value': card['id']},
+                'loyaltyPoints': {'label': f"Sellos/{card['goal']}", 'balance': {'int': card['stamps']}},
+                'textModulesData': card_modules(program, card)}
+        if hero_url:
+            body['heroImage'] = {'sourceUri': {'uri': hero_url}}
+        else:
+            body['heroImage'] = None
+        body['imageModulesData'] = ([{'id': 'reward_image', 'mainImage': {
+            'sourceUri': {'uri': program['wallet_reward_image']}}}] if program.get('wallet_reward_image') else [])
+        if public_url:
+            body['linksModuleData'] = {'uris': [{'uri': public_url, 'description': 'Ver o recuperar mi tarjeta'}]}
+        with self.authorized_session(credentials) as session:
+            resource = 'loyaltyObject/' + object_id
+            response = self.request(session, 'GET', resource, allowed=(404,))
+            if response.status_code == 404:
+                response = self.request(session, 'POST', 'loyaltyObject', body, allowed=(409,))
+                if response.status_code == 409:
+                    response = self.request(session, 'GET', resource)
+                else:
+                    actual = self.resource_data(response)
+                    self.verify_object(actual, body)
+                    self.verify_balance(actual, card['stamps'])
+                    return actual.get('hasUsers') is True
+            actual = self.resource_data(response)
+            # El nombre es editable por el titular autenticado; identidad y QR no lo son.
+            expected = dict(body, accountName=actual.get('accountName'))
+            self.verify_object(actual, expected)
+            updated = self.resource_data(self.request(session, 'PATCH', resource,
+                {**body, 'notifyPreference': 'NOTIFY_ON_UPDATE'}))
+            self.verify_object(updated, body)
+            self.verify_balance(updated, card['stamps'])
+            return updated.get('hasUsers', actual.get('hasUsers', False)) is True
+
+    def revoke(self, class_id, object_id, card_id):
+        """Google no ofrece DELETE de LoyaltyObject: expirar y retirar datos del titular."""
+        _, credentials = self.load_credentials()
+        with self.authorized_session(credentials) as session:
+            resource = 'loyaltyObject/' + object_id
+            response = self.request(session, 'GET', resource, allowed=(404,))
+            if response.status_code == 404:
+                return
+            actual = self.resource_data(response)
+            if actual.get('id') != object_id or actual.get('classId') != class_id or actual.get('accountId') != card_id:
+                raise WalletError('Identidad del pase no coincide. No se modificó otra tarjeta.')
+            revoked = self.resource_data(self.request(session, 'PATCH', resource, {
+                'state': 'EXPIRED', 'accountName': 'Tarjeta dada de baja',
+                'loyaltyPoints': {'label': 'Sellos', 'balance': {'int': 0}},
+                'barcode': {'type': 'QR_CODE', 'value': 'revoked-' + card_id},
+                'messages': [], 'heroImage': None, 'imageModulesData': [],
+                'textModulesData': [{'id': 'status', 'header': 'Estado', 'body': 'Tarjeta eliminada del programa'}]}))
+            if str(revoked.get('state', '')).lower() != 'expired':
+                raise WalletError('Google no confirmó la baja. Permanece pendiente de reintento.')
+            barcode = revoked.get('barcode') or {}
+            if (revoked.get('id') != object_id or revoked.get('classId') != class_id
+                    or revoked.get('accountName') != 'Tarjeta dada de baja'
+                    or not isinstance(barcode, dict) or barcode.get('value') != 'revoked-' + card_id
+                    or revoked.get('messages')):
+                raise WalletError('Google no confirmó la retirada de los datos del pase. Reintenta la baja.')
+            self.verify_balance(revoked, 0)
+
+    @staticmethod
+    def verify_balance(actual, stamps):
+        points = actual.get('loyaltyPoints', {})
+        balance = points.get('balance', {}) if isinstance(points, dict) else {}
+        if not isinstance(balance, dict) or balance.get('int') != stamps:
+            raise WalletError('Google no confirmó el saldo de sellos. Reintenta la sincronización.')
+
+    def message(self, class_id, object_id, card_id, message_id, header, body, *, reconcile=False):
+        """Mensaje por objeto, nunca por clase: sin notificar a otros clientes."""
+        _, credentials = self.load_credentials()
+        with self.authorized_session(credentials) as session:
+            resource = 'loyaltyObject/' + object_id
+            actual = self.resource_data(self.request(session, 'GET', resource))
+            expected = {'id': object_id, 'classId': class_id, 'accountId': card_id,
+                        'accountName': actual.get('accountName'), 'state': 'ACTIVE',
+                        'barcode': {'value': card_id}}
+            self.verify_object(actual, expected)
+            messages = actual.get('messages') or []
+            if not isinstance(messages, list) or any(not isinstance(m, dict) for m in messages):
+                raise WalletError('Google devolvió mensajes inválidos.')
+            existing = [m for m in messages if m.get('id') == message_id]
+            if existing:
+                if any(m.get('header') != header or m.get('body') != body for m in existing):
+                    raise WalletMessageRejected('ID de mensaje con contenido distinto. No se envió.')
+                return 'accepted'
+            if reconcile:
+                return 'unknown'  # Nunca reenviar un POST cuyo resultado se desconoce.
+            if actual.get('hasUsers') is not True:
+                raise WalletMessageRejected('El pase no está guardado en una cuenta Google.')
+            if len(messages) >= 10:
+                raise WalletMessageRejected('El pase ya contiene diez mensajes. No se eliminaron mensajes existentes.')
+            response = self.request(session, 'POST', resource + '/addMessage', {
+                'message': {'id': message_id, 'header': header, 'body': body,
+                            'messageType': 'TEXT_AND_NOTIFY'}}, allowed=(400, 401, 403, 404, 409, 429))
+            if response.status_code >= 400:
+                raise WalletMessageRejected(f'Google rechazó el mensaje (HTTP {response.status_code}). No se confirmó envío.')
+            result = self.resource_data(response).get('resource', {})
+            if not isinstance(result, dict) or result.get('id') != object_id:
+                raise WalletError('Respuesta de mensaje no confirmada. Comprueba su estado antes de otro envío.')
+            returned_messages = result.get('messages') or []
+            if not isinstance(returned_messages, list) or not any(
+                    isinstance(m, dict) and m.get('id') == message_id and m.get('body') == body
+                    and m.get('header') == header for m in returned_messages):
+                raise WalletError('Google no confirmó el mensaje. No se reenvía automáticamente.')
+            return 'accepted'
+
     @staticmethod
     def verify_object(actual, expected):
         # Un reenvío puede reutilizar solo el mismo objeto: nunca editar otro titular/programa.
-        fields = ('id', 'classId', 'accountId', 'accountName', 'state')
+        fields = ('id', 'classId', 'accountId', 'accountName')
+        # Google puede devolver los alias legacy documentados aun al insertar con ACTIVE.
+        # Solo se normaliza el enum, nunca IDs, nombres ni el valor del QR.
+        legacy_states = {'active': 'ACTIVE', 'inactive': 'INACTIVE',
+                         'completed': 'COMPLETED', 'expired': 'EXPIRED'}
+        def canonical_state(value):
+            return legacy_states.get(value, value) if isinstance(value, str) else None
         barcode = actual.get('barcode', {})
         if (any(actual.get(k) != expected[k] for k in fields)
+                or canonical_state(actual.get('state')) != canonical_state(expected['state'])
                 or not isinstance(barcode, dict)
                 or barcode.get('value') != expected['barcode']['value']
                 or barcode.get('type') not in ('QR_CODE', 'qrCode')):

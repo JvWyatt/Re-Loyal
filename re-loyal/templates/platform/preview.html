@@ -1,0 +1,10 @@
+<article class="loyalty-card simple-card" id="card-preview" style="--card-bg:{{ program.primary }};--card-ink:{{ contrast(program.primary) }}">
+  <img class="logo" data-preview="logo" src="{{ program.logo }}" alt="Logo de {{ program.business }}">
+  <h2 data-preview="business">{{ program.business }}</h2>
+  <p class="card-program" data-preview="name">{{ program.name }}</p>
+  {% if card %}<p class="card-owner">{{ card.name }}</p>{% endif %}
+  <p class="card-balance"><strong>{{ card.stamps if card else 0 }}/<span data-preview="goal">{{ program.goal }}</span></strong> sellos</p>
+  <p class="card-reward" data-preview="reward">{{ program.reward }}</p>
+  {% if card and card.redeemed %}<strong>Recompensa entregada</strong>{% elif card and card.stamps>=card.goal %}<strong>Recompensa disponible</strong>{% endif %}
+  {% if qr %}<div class="card-code"><img class="qr" src="{{ qr }}" alt="QR individual de tu tarjeta" width="210" height="210"></div>{% endif %}
+</article>

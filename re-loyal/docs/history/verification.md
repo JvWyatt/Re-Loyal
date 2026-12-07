@@ -1,4 +1,24 @@
-# Verificación de la entrega
+# Registro histórico: verificaciones anteriores a la reorganización
+
+## Corrección de enums Wallet y reorganización de interfaz
+
+- Diagnóstico auténtico de solo lectura (OAuth + GET): se inspeccionaron dos objetos
+  existentes, ambos con `state=active` y `barcode.type=qrCode`. No se registraron
+  datos de titulares, IDs, claves o tokens; no hubo escrituras a Wallet.
+- `active` y `ACTIVE` se reconocen como el mismo estado según el esquema oficial.
+  Los conflictos de titular, clase, IDs, QR y estados inactivos se siguen rechazando.
+- **147 pruebas locales aprobadas; 1 integración real excluida.** Incluyen creación,
+  reenvío y conflicto concurrente con respuestas legacy simuladas, ausencia de
+  escrituras ante otro titular y conservación del formulario/ID al reintentar.
+- Interfaz comprobada en Chromium con viewports de 1440, 768, 390 y 320 píxeles:
+  sin desbordamiento horizontal, etiquetas separadas de campos y campos de al
+  menos 48 píxeles de alto. No sustituye una prueba en un teléfono físico.
+- Recorrido DEMO comprobado en navegador: vista previa, error de validación,
+  regreso al editor con datos conservados y resultado correcto sin enlaces Wallet.
+- No se emitieron nuevas tarjetas, ni se modificaron clases, objetos o bases de
+  datos de usuarios. La emisión/guardado final en Google no se repitió.
+
+Las secciones siguientes conservan los resultados históricos de revisiones previas.
 
 ## Auditoría actual con credenciales disponibles
 

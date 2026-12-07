@@ -1,0 +1,233 @@
+"""Segmentar, revisar, confirmar. Outbox auditable, sin promesas de entrega push."""
+import re
+import time
+import hashlib
+import json
+
+from domain.program import PlatformError, text
+from services.google_wallet import GoogleWallet, WalletError, WalletMessageRejected
+from services.platform_service import now, uid
+
+SEGMENTS = {'eq': 'Igual a', 'gt': 'Mayor que', 'lt': 'Menor que', 'between': 'Entre'}
+STATUS = {'draft': 'Por confirmar', 'queued': 'Pendiente', 'sending': 'Procesando',
+          'accepted': 'Aceptado por Google', 'unknown': 'Resultado incierto',
+          'failed': 'No enviado', 'skipped': 'Omitido'}
+
+
+class WalletCampaigns:
+    def __init__(self, store):
+        self.store = store
+        self.wallet = GoogleWallet(store.config)
+
+    def criteria(self, bid, comparison='eq', amount='', maximum='', query='', wallet='all'):
+        with self.store.repo.transaction() as db:
+            program = db.execute('SELECT published,draft FROM programs WHERE business_id=?', (bid,)).fetchone()
+            if not program:
+                raise PlatformError('Programa no disponible.')
+            published = bool(program['published'])
+            goal = json.loads(program['published'] or program['draft'])['goal']
+        if comparison not in SEGMENTS:
+            raise PlatformError('Filtro de clientes inválido.')
+        if wallet not in ('all', 'saved', 'not_saved'):
+            raise PlatformError('Filtro de Google Wallet inválido.')
+        if comparison == 'between' and amount == '' and maximum != '':
+            raise PlatformError('Introduce el mínimo y el máximo del rango.')
+        def number(value):
+            if not re.fullmatch(r'[0-9]+', str(value)) or not 0 <= int(value) <= goal:
+                raise PlatformError(f'Usa números enteros entre 0 y {goal}.')
+            return int(value)
+        low = number(amount) if amount != '' else None
+        high = number(maximum) if comparison == 'between' and low is not None else None
+        if high is not None and low > high:
+            raise PlatformError('El mínimo no puede superar al máximo.')
+        return dict(comparison=comparison, amount=low, maximum=high, query=query.strip()[:100], goal=goal,
+                    published=published, wallet=wallet)
+
+    def matching(self, bid, criteria):
+        low, high, comparison = criteria['amount'], criteria['maximum'], criteria['comparison']
+        rows = self.store.cards(bid, criteria['query'])
+        wallet = criteria.get('wallet', 'all')
+        if wallet != 'all':
+            rows = [c for c in rows if bool(c['has_users']) == (wallet == 'saved')]
+        if low is None:
+            return rows
+        return [c for c in rows if not c['redeemed'] and (
+            comparison == 'eq' and c['goal'] - c['stamps'] == low or
+            comparison == 'gt' and c['goal'] - c['stamps'] > low or
+            comparison == 'lt' and c['goal'] - c['stamps'] < low or
+            comparison == 'between' and low <= c['goal'] - c['stamps'] <= high)]
+
+    def segment(self, bid, comparison='eq', amount='', query='', maximum='', wallet='all'):
+        return self.matching(bid, self.criteria(bid, comparison, amount, maximum, query, wallet))
+
+    @staticmethod
+    def fingerprint(cards):
+        return hashlib.sha256(json.dumps(sorted(c['id'] for c in cards)).encode()).hexdigest()
+
+    @staticmethod
+    def eligible(card):
+        return bool(card['has_users'])
+
+    @staticmethod
+    def authorize(db, bid, actor):
+        from services.platform_service import PlatformService
+        PlatformService.authorize_operator(db, bid, actor)
+
+    @staticmethod
+    def validate_message(header, body):
+        header = text(header, 'Título', 28)
+        body = text(' '.join(body.split()) if isinstance(body, str) else body, 'Mensaje', 160)
+        if re.search(r'<|>|://|www\.|mailto:|tel:', header + body, re.IGNORECASE):
+            raise PlatformError('Usa texto simple, sin HTML ni enlaces, relacionado con tu programa.')
+        return header, body
+
+    @staticmethod
+    def blockers(card):
+        reasons = []
+        if not card['has_users']:
+            reasons.append('Google no ha confirmado el pase guardado')
+        return reasons
+
+    def prepare(self, bid, actor, ids, header, body, *, campaign_id=None):
+        if self.store.config.mode != 'real':
+            raise PlatformError('Los mensajes Wallet necesitan modo REAL. DEMO no simula envíos.')
+        header, body = self.validate_message(header, body)
+        ids = list(dict.fromkeys(ids))
+        if not ids:
+            raise PlatformError('Selecciona al menos un cliente.')
+        with self.store.repo.transaction() as db:
+            self.authorize(db, bid, actor)
+            cards = [self.store._card(db, bid, cid) for cid in ids]
+            if not all(self.eligible(card) for card in cards):
+                raise PlatformError('Solo puedes enviar a pases Google guardados.')
+            if any(not card['object_id'] for card in cards):
+                raise PlatformError('Falta el identificador Google del pase guardado. No se puede dirigir el mensaje.')
+            campaign = campaign_id or uid()
+            existing = db.execute('SELECT * FROM wallet_campaigns WHERE id=?', (campaign,)).fetchone()
+            if existing:
+                previous = {r[0] for r in db.execute('SELECT card_id FROM wallet_recipients WHERE campaign_id=?', (campaign,))}
+                if (existing['business_id'] != bid or existing['actor_id'] != actor
+                        or existing['header'] != header or existing['body'] != body or previous != set(ids)):
+                    raise PlatformError('Esta revisión ya se utilizó. Vuelve a Clientes para preparar otro mensaje.')
+                return campaign
+            db.execute('INSERT INTO wallet_campaigns(id,business_id,actor_id,header,body,created_at) VALUES(?,?,?,?,?,?)',
+                       (campaign, bid, actor, header, body, now()))
+            for card in cards:
+                db.execute('''INSERT INTO wallet_recipients(id,campaign_id,business_id,card_id,object_id)
+                    VALUES(?,?,?,?,?)''', (uid(), campaign, bid, card['id'], card['object_id']))
+        return campaign
+
+    def campaign(self, bid, campaign):
+        with self.store.repo.transaction() as db:
+            row = db.execute('SELECT * FROM wallet_campaigns WHERE business_id=? AND id=?', (bid, campaign)).fetchone()
+            if not row:
+                raise PlatformError('Mensaje no disponible.')
+            recipients = [dict(r) for r in db.execute('''SELECT r.*,c.name FROM wallet_recipients r
+                JOIN cards c ON c.id=r.card_id AND c.business_id=r.business_id
+                WHERE r.business_id=? AND r.campaign_id=? ORDER BY r.id''', (bid, campaign))]
+            return dict(row), recipients
+
+    def confirm(self, bid, actor, campaign, *, background=False):
+        if self.store.config.mode != 'real':
+            raise PlatformError('Envío bloqueado en DEMO.')
+        with self.store.repo.transaction() as db:
+            self.authorize(db, bid, actor)
+            row = db.execute('SELECT * FROM wallet_campaigns WHERE business_id=? AND id=?', (bid, campaign)).fetchone()
+            if not row:
+                raise PlatformError('Mensaje no disponible.')
+            if not row['confirmed_at']:
+                db.execute('UPDATE wallet_campaigns SET confirmed_at=? WHERE business_id=? AND id=?', (now(), bid, campaign))
+                db.execute("UPDATE wallet_recipients SET status='queued' WHERE business_id=? AND campaign_id=? AND status='draft'",
+                           (bid, campaign))
+        # Los leases evitan duplicados incluso si se confirma desde varias pestañas.
+        if background:
+            from threading import Thread
+            Thread(target=self.process, args=(bid, campaign, actor), daemon=True).start()
+        else:
+            self.process(bid, campaign, actor)
+
+    def process(self, bid, campaign, actor):
+        _, recipients = self.campaign(bid, campaign)
+        for row in [r for r in recipients if r['status'] == 'queued']:
+            try:
+                self.deliver(bid, campaign, row['id'], actor)
+            except PlatformError as problem:
+                with self.store.repo.transaction() as db:
+                    db.execute("UPDATE wallet_recipients SET status='failed',error=? WHERE id=? AND status='queued'",
+                               (str(problem), row['id']))
+
+    @staticmethod
+    def summary(recipients):
+        counts = {status: sum(r['status'] == status for r in recipients) for status in STATUS}
+        if counts['queued'] or counts['sending']:
+            label = 'En proceso'
+        elif counts['unknown']:
+            label = 'Resultado incierto' if not counts['accepted'] else 'Resultado parcial con envíos inciertos'
+        elif counts['accepted'] == len(recipients) and recipients:
+            label = 'Envío aceptado por Google'
+        elif counts['accepted']:
+            label = 'Envío parcial'
+        elif counts['draft']:
+            label = 'Por confirmar'
+        else:
+            label = 'Envío fallido'
+        return dict(label=label, counts=counts, pending=bool(counts['queued'] or counts['sending']))
+
+    def deliver(self, bid, campaign, recipient_id, actor, *, reconcile=False):
+        if self.store.config.mode != 'real':
+            raise PlatformError('Envío bloqueado en DEMO.')
+        tick = int(time.time())
+        with self.store.repo.transaction() as db:
+            self.authorize(db, bid, actor)
+            recipient = db.execute('SELECT * FROM wallet_recipients WHERE business_id=? AND campaign_id=? AND id=?',
+                                   (bid, campaign, recipient_id)).fetchone()
+            content = db.execute('SELECT * FROM wallet_campaigns WHERE business_id=? AND id=? AND confirmed_at IS NOT NULL',
+                                 (bid, campaign)).fetchone()
+            if not recipient or not content or recipient['lease_until'] > tick:
+                return
+            if reconcile:
+                if recipient['status'] not in ('unknown', 'sending'):
+                    return
+            elif recipient['status'] != 'queued':
+                return
+            card = self.store._card(db, bid, recipient['card_id'])
+            if card['object_id'] != recipient['object_id']:
+                db.execute('UPDATE wallet_recipients SET status=?,error=? WHERE id=?',
+                           ('unknown' if reconcile else 'skipped', 'La identidad del pase cambió; requiere revisión', recipient_id))
+                return
+            if not reconcile and not self.eligible(card):
+                db.execute("UPDATE wallet_recipients SET status='skipped',error='Pase no guardado' WHERE id=?", (recipient_id,))
+                return
+            program = db.execute('SELECT class_id FROM programs WHERE business_id=?', (bid,)).fetchone()
+            if not program or not program['class_id'] or not recipient['object_id'].startswith(self.store.config.issuer + '.'):
+                raise PlatformError('Configuración del emisor no compatible con el pase.')
+            if not reconcile:
+                quota = db.execute('''SELECT COUNT(*) FROM wallet_recipients WHERE card_id=? AND attempted_at>?
+                    AND status IN ('sending','accepted','unknown')''', (card['id'], tick - 86400)).fetchone()[0]
+                uncertain = db.execute('''SELECT 1 FROM wallet_recipients WHERE card_id=?
+                    AND status IN ('sending','unknown') AND (attempted_at>? OR lease_until>?)''',
+                                       (card['id'], tick - 86400, tick)).fetchone()
+                if quota >= 3 or uncertain:
+                    db.execute("UPDATE wallet_recipients SET status='failed',error='Límite diario o envío previo pendiente de comprobar' WHERE id=?", (recipient_id,))
+                    return
+            db.execute("UPDATE wallet_recipients SET status='sending',lease_until=?,attempted_at=COALESCE(attempted_at,?) WHERE id=?",
+                       (tick + 300, tick, recipient_id))
+        try:
+            status = self.wallet.message(program['class_id'], recipient['object_id'], recipient['card_id'],
+                                         'reloyal-' + recipient_id, content['header'], content['body'], reconcile=reconcile)
+            error = None if status == 'accepted' else 'No aparece confirmado en Google. No se reenvía para evitar duplicados.'
+        except WalletMessageRejected as problem:
+            status, error = 'failed', str(problem)
+        except WalletError as problem:
+            status, error = 'unknown', str(problem)
+        # Un crash conserva sending + lease; se comprueba sin reenviar a ciegas.
+        with self.store.repo.transaction() as db:
+            db.execute('UPDATE wallet_recipients SET status=?,error=?,lease_until=0 WHERE id=? AND business_id=?',
+                       (status, error, recipient_id, bid))
+
+    def history(self, bid):
+        with self.store.repo.transaction() as db:
+            return [dict(r) for r in db.execute('''SELECT c.*,COUNT(r.id) AS recipients,
+                SUM(r.status='accepted') AS accepted FROM wallet_campaigns c
+                JOIN wallet_recipients r ON r.campaign_id=c.id
+                WHERE c.business_id=? GROUP BY c.id ORDER BY c.created_at DESC LIMIT 20''', (bid,))]

@@ -1,101 +1,101 @@
-"""Servidor local RE-LOYAL: python app.py."""
-import hmac
-import secrets
+"""Punto de entrada compatible: fábrica Flask y comandos locales, sin lógica de negocio."""
 import argparse
-from uuid import uuid4
+from pathlib import Path
+from urllib.parse import urlparse
 
-from flask import Flask, render_template, request, session
-from itsdangerous import BadData, URLSafeTimedSerializer
+from flask import Flask
 
 from config import Config
-from services.card_service import ValidationError, identifiers, qr_data, validate
 from services.google_wallet import GoogleWallet, WalletError
+from services.lan_service import detect_lan_ip, private_ipv4
+from web import register_web
+from web.security import install_security
 
 
-def create_app(config=None):
+def create_app(config=None, *, lan_ip=None, database_path=None):
     config = config or Config()
+    if lan_ip and (config.mode != 'demo' or not private_ipv4(lan_ip)):
+        raise ValueError('Pruebas LAN bloqueadas: requieren GOOGLE_WALLET_MODE=demo y una IPv4 privada.')
     app = Flask(__name__)
-    issuance_signer = URLSafeTimedSerializer(config.secret, salt='re-loyal-card-issuance')
-    app.config.update(SECRET_KEY=config.secret, MAX_CONTENT_LENGTH=16384,
-                      SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict')
-
-    @app.after_request
-    def security(response):
-        response.headers['Cache-Control'] = 'no-store'
-        response.headers['Referrer-Policy'] = 'no-referrer'
-        response.headers['X-Content-Type-Options'] = 'nosniff'
-        response.headers['Content-Security-Policy'] = (
-            "default-src 'self'; img-src 'self' data:; style-src 'self'; "
-            "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
-            "base-uri 'self'; form-action 'self'")
-        return response
-
-    @app.get('/')
-    def index():
-        session.setdefault('csrf', secrets.token_urlsafe(32))
-        # No se acepta ningún identificador de cliente procedente del navegador.
-        preview_id = str(uuid4())
-        issuance = issuance_signer.dumps({'customer_id': preview_id, 'object_suffix': uuid4().hex,
-                                         'csrf': session['csrf'], 'mode': config.mode})
-        return render_template('index.html', diagnostic=config.diagnostic(),
-                               preview_id=preview_id, qr=qr_data(preview_id), issuance=issuance)
-
-    @app.post('/cards')
-    def cards():
-        token = request.form.get('csrf', '')
-        if not session.get('csrf') or not hmac.compare_digest(token.encode(), session['csrf'].encode()):
-            return render_template('result.html', error='Sesión inválida. Vuelve al formulario.',
-                                   diagnostic=config.diagnostic()), 400
-        try:
-            try:
-                attempt = issuance_signer.loads(request.form.get('issuance', ''), max_age=3600)
-                if attempt['csrf'] != session['csrf'] or attempt['mode'] != config.mode:
-                    raise BadData('Formulario ajeno a la sesión o modo')
-            except BadData:
-                raise ValidationError('Formulario inválido o caducado. Vuelve a abrir el formulario.') from None
-            card = validate(request.form)
-            ids = identifiers(card, config, customer_id=attempt['customer_id'],
-                              object_suffix=attempt['object_suffix'])
-            diagnostic = config.diagnostic()
-            if config.mode not in ('demo', 'real'):
-                raise WalletError('Modo inválido. Configura demo o real.')
-            link = GoogleWallet(config).prepare(card, ids) if config.mode == 'real' else None
-            return render_template('result.html', card=card, ids=ids, link=link,
-                                   qr=qr_data(ids['customer_id']), diagnostic=diagnostic)
-        except ValidationError as exc:
-            return render_template('result.html', error=str(exc), diagnostic=config.diagnostic()), 400
-        except WalletError as exc:
-            return render_template('result.html', error=str(exc), diagnostic=config.diagnostic()), 502
-        except Exception:
-            # No registrar excepciones que pudieran contener respuestas, claves o JWT.
-            return render_template('result.html', error='No se pudo preparar la tarjeta. Revisa la configuración.',
-                                   diagnostic=config.diagnostic()), 500
-
-    @app.errorhandler(413)
-    def too_large(_error):
-        return render_template('result.html', error='Formulario demasiado grande.',
-                               diagnostic=config.diagnostic()), 413
-
+    # Lax conserva el acceso al volver desde QR/Wallet; todos los POST siguen con CSRF.
+    app.config.update(SECRET_KEY=config.secret, MAX_CONTENT_LENGTH=6 * 1024 * 1024,
+                      SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax', DEMO_LAN_IP=lan_ip)
+    app.config['TRUSTED_HOSTS'] = ['127.0.0.1', 'localhost']
+    if config.public_base:
+        app.config['TRUSTED_HOSTS'].append(urlparse(config.public_base).hostname)
+        app.config['SESSION_COOKIE_SECURE'] = config.public_base.startswith('https://')
+    if lan_ip:
+        app.config['TRUSTED_HOSTS'] = [lan_ip, '127.0.0.1', 'localhost']
+    root = Path(__file__).resolve().parent
+    install_security(app, config, lan_ip)
+    register_web(app, config, database_path or config.database, root.parent / 'img')
     return app
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='RE-LOYAL: servidor local o diagnóstico de Wallet.')
-    parser.add_argument('--check-wallet', action='store_true',
-                        help='Comprueba credenciales/OAuth y consulta clases sin crear tarjetas; funciona en demo.')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check-wallet', action='store_true',
+                      help='Comprueba credenciales/OAuth y consulta clases sin crear tarjetas; funciona en demo.')
+    mode.add_argument('--lan-test', action='store_true',
+                       help='Pruebas móviles en Wi-Fi privada; exige DEMO. Nunca emite tarjetas.')
+    mode.add_argument('--seed-demo', action='store_true', help='Crea cuentas ficticias explícitamente; no sobrescribe datos.')
+    mode.add_argument('--sync-wallet', action='store_true', help='Procesa hasta 25 tarjetas pendientes de sincronización REAL.')
+    parser.add_argument('--lan-ip', help='IPv4 privada de la computadora si la detección elige otra interfaz.')
+    parser.add_argument('--port', type=int, help='Puerto temporal; no modifica .env.')
+    parser.add_argument('--loyalty-tests', action='store_true',
+                        help='Habilita sellos personalizados y nuevo ciclo de pruebas para negocios autenticados.')
+    parser.add_argument('--lan-business', action='store_true',
+                        help='Con --lan-test permite login de negocios en Wi-Fi privada; HTTP, solo pruebas ficticias.')
     args = parser.parse_args(argv)
+    if args.lan_ip and not args.lan_test:
+        parser.error('--lan-ip requiere --lan-test')
+    if args.lan_business and not args.lan_test:
+        parser.error('--lan-business requiere --lan-test')
     try:
         settings = Config()
+        settings.lan_business = args.lan_business
+        if args.loyalty_tests:
+            settings.test_tools = True
+        if args.port is not None:
+            if not 1 <= args.port <= 65535:
+                raise ValueError('El puerto debe estar entre 1 y 65535.')
+            settings.port = args.port
+        lan_ip = None
+        if args.lan_test:
+            if settings.mode != 'demo':
+                raise ValueError('Pruebas LAN bloqueadas: GOOGLE_WALLET_MODE debe ser demo. No se cambió el modo.')
+            lan_ip = args.lan_ip or detect_lan_ip()
+            if not private_ipv4(lan_ip):
+                raise ValueError('--lan-ip debe ser una IPv4 privada de tu red Wi-Fi, no una dirección pública.')
         if args.check_wallet:
             GoogleWallet(settings).check_access()
             print('RE-LOYAL: credenciales cargadas; OAuth y consulta de LoyaltyClass correctos. '
                   'No se crearon recursos ni se verificó el guardado de tarjetas.')
             return 0
+        if args.seed_demo or args.sync_wallet:
+            app = create_app(settings)
+            if args.seed_demo:
+                app.extensions['platform'].seed()
+                print('Cuentas ficticias creadas. Consulta README.md; cambia las claves antes de cualquier exposición pública.')
+            else:
+                print('Tarjetas sincronizadas:', app.extensions['wallet_sync'].pending())
+            return 0
     except (ValueError, WalletError) as exc:
         print(str(exc))
         return 1
     print(f'RE-LOYAL · http://127.0.0.1:{settings.port} · modo {settings.mode.upper()}')
-    create_app(settings).run(host='127.0.0.1', port=settings.port, debug=False)
+    if lan_ip:
+        print('PRUEBA LAN · SOLO DATOS FICTICIOS · HTTP sin cifrado · sin Google Wallet')
+        print(f'Teléfono / QR público: http://{lan_ip}:{settings.port}/p/gol-dorado')
+        print(f'Programa y QR (solo computadora): http://127.0.0.1:{settings.port}/business/')
+        print(f'Clientes y sellos (solo computadora): http://127.0.0.1:{settings.port}/business/customers')
+        if settings.lan_business:
+            print(f'NEGOCIOS EN WI-FI habilitados: http://{lan_ip}:{settings.port}/login · solo datos ficticios')
+            print('Cámara en vivo requiere HTTPS/localhost. En HTTP puedes usar foto del QR o código manual.')
+        print('Si la IP pertenece a VPN/otra interfaz, reinicia con --lan-ip IP_DE_TU_WIFI. Detener: Ctrl+C.')
+    create_app(settings, lan_ip=lan_ip).run(
+        host='0.0.0.0' if lan_ip else '127.0.0.1', port=settings.port, debug=False)
     return 0
 
 

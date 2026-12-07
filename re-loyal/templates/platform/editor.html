@@ -1,0 +1,22 @@
+{% extends 'platform/base.html' %}{% block content %}
+<div class="heading"><div><h1>Tu tarjeta</h1><p class="muted">Diseño sencillo, recompensa clara.</p></div><a href="/business/qr">Compartir programa →</a></div>
+{% if publication.wallet_error %}<p class="warning">Los cambios están guardados, pero Google Wallet necesita atención: {{ publication.wallet_error }}</p>{% endif %}
+{% if publication.published and publication.draft != publication.published %}<p class="notice">Hay cambios en el borrador que todavía no están publicados.</p>{% endif %}
+<div class="editor-grid"><section class="panel"><form method="post" id="program-editor"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Nombre del negocio<input name="business" value="{{ program.business }}" required maxlength="80"></label>
+  <label>Nombre de la tarjeta<input name="name" value="{{ program.name }}" required maxlength="80"></label>
+  <div class="logo-dropzone" data-logo-drop><label>Logotipo<input name="logo" value="{{ program.logo }}" maxlength="1000" required placeholder="URL HTTPS o imagen subida"><input type="file" accept="image/png,image/jpeg,image/webp" data-upload="logo"></label><p class="hint">Elige un archivo, arrástralo aquí o pega una URL pública. PNG cuadrado, mínimo recomendado 660 × 660.</p></div>
+  {% if not public_art %}<p class="hint">Los archivos subidos funcionan en web y descarga. Para usarlos en Google Wallet necesitas alojamiento HTTPS público; mientras tanto puedes usar una URL pública de logo.</p>{% endif %}
+  <label>Color de fondo<input type="color" name="primary" value="{{ program.primary }}"></label><p class="hint">Se aplica a Google Wallet, la web y la descarga. El texto se contrasta automáticamente; Google controla su propio color.</p>
+  <h2>Recompensa</h2><label>Sellos necesarios<input name="goal" type="number" min="1" max="30" value="{{ program.goal }}" required></label><label>Recompensa<input name="reward" value="{{ program.reward }}" required maxlength="200"></label>
+  <details><summary>Descripción y condiciones</summary><label>Descripción<textarea name="description" maxlength="500" required>{{ program.description }}</textarea></label><label>Condiciones<textarea name="conditions" maxlength="1000" required>{{ program.conditions }}</textarea></label><p class="hint">La meta no cambia con tarjetas emitidas. Los cambios de diseño mantienen los sellos y el QR.</p></details>
+  <details><summary>Información visible en Wallet</summary><p class="hint">Titular, QR y saldo son automáticos. Elige los textos adicionales que se mostrarán en los detalles; Google decide su disposición.</p>
+    {% set visible=program.get('visible_fields',['reward','status','description','conditions']) %}
+    {% for key,label in [('reward','Recompensa'),('status','Estado de la recompensa'),('remaining','Sellos restantes'),('description','Descripción del programa'),('conditions','Condiciones')] %}<label class="check"><input type="checkbox" name="visible_fields" value="{{ key }}" {{ 'checked' if key in visible }}> {{ label }}</label>{% endfor %}
+    <h3>Textos propios (hasta 3)</h3><p class="hint">Por ejemplo, horario o dirección. Usa el orden de estas filas; la posición final depende de Wallet.</p>
+    <div data-custom-fields>{% set fields=program.get('custom_fields',[]) %}{% for i in range(3) %}<div class="custom-field"><label>Título {{ i+1 }}<input name="field_label" value="{{ fields[i].label if i<fields|length else '' }}" maxlength="30"></label><label>Contenido<input name="field_value" value="{{ fields[i].value if i<fields|length else '' }}" maxlength="300"></label><button type="button" class="quiet" data-field-up aria-label="Subir campo">↑ Subir</button></div>{% endfor %}</div>
+    <p class="hint">Apple Wallet aún no está integrado. No se ofrecen opciones Apple que no puedan aplicarse.</p>
+  </details>
+  <p id="upload-status" role="status" class="hint"></p><div class="actions"><button name="intent" value="publish">Guardar y publicar</button><button name="intent" value="draft" class="secondary">Guardar borrador</button></div>
+</form></section><aside class="preview-sticky"><span class="eyebrow">VISTA PREVIA WEB Y DESCARGA</span>{% include 'platform/preview.html' %}<p class="hint">El QR real se genera por cliente. Google Wallet conserva su marco y tipografía; no es una réplica exacta.</p></aside></div>
+{% endblock %}

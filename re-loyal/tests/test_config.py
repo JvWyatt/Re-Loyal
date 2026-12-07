@@ -1,5 +1,7 @@
 from config import Config
 import pytest
+from urllib.parse import urlparse
+from tests.helpers import IMAGE_VARIABLES, gol_dorado_image_env
 
 
 def test_defaults_are_demo():
@@ -62,3 +64,55 @@ def test_environment_takes_precedence(tmp_path, monkeypatch):
     (tmp_path / '.env').write_text('GOOGLE_WALLET_MODE=demo\n')
     monkeypatch.setenv('GOOGLE_WALLET_MODE', 'real')
     assert Config().mode == 'real'
+
+
+def test_gol_dorado_image_examples():
+    config = Config(gol_dorado_image_env())
+    assert list(config.stamp_images) == ['empty', 'normal', 'final']
+    urls = [config.logo, *config.stamp_images.values()]
+    filenames = ['gol_dorado_logo.png', 'gol_dorado_sello_vacio.png',
+                 'gol_dorado_sello_normal.png', 'gol_dorado_sello_final.png']
+    for url, filename in zip(urls, filenames):
+        assert Config.valid_url(url)
+        assert urlparse(url).hostname == 'raw.githubusercontent.com'
+        assert urlparse(url).path == f'/JvWyatt/Re-Loyal/refs/heads/main/img/{filename}'
+    assert config.mode == 'demo'
+
+
+def test_stamp_images_optional_for_demo_and_real(real_config):
+    expected = {'empty': '', 'normal': '', 'final': ''}
+    assert Config({}).stamp_images == expected
+    assert real_config.stamp_images == expected
+    assert real_config.diagnostic()['ready']
+
+
+def test_image_urls_trim_whitespace():
+    values = gol_dorado_image_env()
+    config = Config({key: f'  {value}  ' for key, value in values.items()})
+    assert config.logo == values['GOOGLE_WALLET_LOGO_URL']
+    for state in ('empty', 'normal', 'final'):
+        assert config.stamp_images[state] == values[f'GOOGLE_WALLET_STAMP_{state.upper()}_URL']
+
+
+def test_four_images_load_from_dotenv(tmp_path, monkeypatch):
+    values = gol_dorado_image_env()
+    monkeypatch.setattr('config.BASE_DIR', tmp_path)
+    for key in IMAGE_VARIABLES:
+        monkeypatch.setenv(key, '')
+        monkeypatch.delenv(key)
+    (tmp_path / '.env').write_text('\n'.join(f'{key}={value}' for key, value in values.items()))
+    config = Config()
+    assert config.logo == values['GOOGLE_WALLET_LOGO_URL']
+    assert config.stamp_images == {state: values[f'GOOGLE_WALLET_STAMP_{state.upper()}_URL']
+                                   for state in ('empty', 'normal', 'final')}
+
+
+def test_image_environment_overrides_dotenv(tmp_path, monkeypatch):
+    values = gol_dorado_image_env()
+    monkeypatch.setattr('config.BASE_DIR', tmp_path)
+    (tmp_path / '.env').write_text('\n'.join(f'{key}=' for key in IMAGE_VARIABLES))
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    config = Config()
+    assert config.logo == values['GOOGLE_WALLET_LOGO_URL']
+    assert all(config.stamp_images.values())

@@ -1,48 +1,14 @@
-from unittest.mock import MagicMock
-
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from google.auth.exceptions import RefreshError
 from requests.exceptions import ConnectionError
 
-from app import create_app
 from config import Config
 from services.card_service import identifiers, validate
 from services.google_wallet import GoogleWallet, WalletError, payloads
 from services.jwt_service import save_link
-from tests.conftest import form_tokens
-
-
-def response(status):
-    result = MagicMock()
-    result.status_code = status
-    return result
-
-
-def mock_session(monkeypatch, statuses, object_data=None, class_status='APPROVED'):
-    session = MagicMock()
-    codes = iter(statuses)
-    stored = {}
-    def request(method, url, **kwargs):
-        result = response(next(codes))
-        body = kwargs.get('json', {})
-        if method == 'POST' and 'loyaltyObject' in url and result.status_code != 409:
-            stored.update(body)
-        if 'loyaltyClass/' in url:
-            data = {'id': url.rsplit('/', 1)[1], 'reviewStatus': class_status}
-        elif 'loyaltyClass' in url and method == 'POST':
-            data = {**body, 'reviewStatus': class_status}
-        elif 'loyaltyObject' in url:
-            data = object_data if object_data is not None else (body or stored)
-        else:
-            data = {}
-        result.json.return_value = data
-        return result
-    session.request.side_effect = request
-    monkeypatch.setattr('services.google_wallet.AuthorizedSession', lambda credentials, **kwargs: session)
-    session.__enter__.return_value = session
-    return session
+from tests.helpers import gol_dorado_image_env, mock_session, response
 
 
 def test_payload_schema_and_ids(card, real_config):
@@ -133,29 +99,6 @@ def test_corrupt_credentials(card, real_config):
         GoogleWallet(real_config).prepare(card, identifiers(card, real_config))
 
 
-def test_real_route_no_secrets(card, real_config, monkeypatch):
-    mock_session(monkeypatch, [404, 200, 200])
-    client = create_app(real_config).test_client()
-    tokens = form_tokens(client)
-    result = client.post('/cards', data={**card, **tokens})
-    assert result.status_code == 200
-    text = result.get_data(as_text=True)
-    assert 'Add to Google Wallet' in text
-    assert 'No se ha confirmado' in text
-    assert 'PRIVATE KEY' not in text
-    assert str(real_config.credentials_file) not in text
-
-
-def test_retry_reuses_object(card, real_config, monkeypatch):
-    session = mock_session(monkeypatch, [404, 200, 200, 200])
-    client = create_app(real_config).test_client()
-    tokens = form_tokens(client)
-    for _ in range(2):
-        result = client.post('/cards', data={**card, **tokens})
-        assert result.status_code == 200
-    assert [c.args[0] for c in session.request.call_args_list] == ['GET', 'GET', 'POST', 'GET']
-
-
 def test_concurrent_object_insert(card, real_config, monkeypatch):
     card = validate(card)
     ids = identifiers(card, real_config)
@@ -240,3 +183,28 @@ def test_get_has_no_json_body(real_config, monkeypatch):
     session = mock_session(monkeypatch, [200])
     GoogleWallet(real_config).check_access()
     assert 'json' not in session.request.call_args.kwargs
+
+
+def test_gol_dorado_logo_payload_without_native_stamps(card, real_config):
+    import json
+    values = gol_dorado_image_env()
+    config = Config({**values, 'GOOGLE_WALLET_MODE': 'real',
+                     'GOOGLE_WALLET_ISSUER_ID': real_config.issuer,
+                     'GOOGLE_WALLET_SERVICE_ACCOUNT_FILE': str(real_config.credentials_file)})
+    card = validate({**card, 'business': 'Gol Dorado'})
+    ids = identifiers(card, config)
+    cls, obj = payloads(card, ids, config)
+    assert cls['programLogo']['sourceUri']['uri'] == values['GOOGLE_WALLET_LOGO_URL']
+    assert cls['programName'] == 'Gol Dorado'
+    assert obj['classId'] == cls['id']
+    serialized = json.dumps([cls, obj])
+    for url in config.stamp_images.values():
+        assert url not in serialized  # Sin inventar propiedades o una cuadrícula nativa.
+
+
+def test_auxiliary_stamp_images_do_not_change_class_id(card):
+    config = Config(gol_dorado_image_env())
+    card = validate(card)
+    before = identifiers(card, config)['class_id']
+    config.stamp_images = {'empty': '', 'normal': '', 'final': ''}
+    assert identifiers(card, config)['class_id'] == before

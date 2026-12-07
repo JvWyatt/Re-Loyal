@@ -1,20 +1,10 @@
 import json
-import html
-import re
 
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from config import Config
-
-
-def form_tokens(client, response=None):
-    response = response or client.get('/')
-    with client.session_transaction() as state:
-        csrf = state['csrf']
-    issuance = re.search(r'name="issuance" value="([^"]+)"', response.get_data(as_text=True)).group(1)
-    return {'csrf': csrf, 'issuance': html.unescape(issuance)}
 
 
 @pytest.fixture

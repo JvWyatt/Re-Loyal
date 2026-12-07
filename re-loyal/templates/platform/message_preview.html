@@ -1,0 +1,15 @@
+{% extends 'platform/base.html' %}
+{% block content %}
+<div class="heading"><div><span class="eyebrow">2 DE 3 · REVISAR</span><h1>Revisa tu mensaje</h1></div><a href="{{ url_for('business.customers') }}">Volver a clientes</a></div>
+<section class="panel narrow">
+  <p>{{ cards|length }} {{ 'destinatario seleccionado' if cards|length==1 else 'destinatarios seleccionados' }} · Google Wallet</p>
+  <blockquote class="message-preview"><h2>{{ header }}</h2><p>{{ body }}</p></blockquote>
+  <p role="status"><strong>Vista previa: no se ha enviado ningún mensaje.</strong></p>
+  <p>{{ ready }} listos para enviar · {{ cards|length-ready }} necesitan completar requisitos.</p>
+  {% if mode!='real' %}<p class="hint">El envío está desactivado porque la aplicación está en modo DEMO. Revisar no activa REAL ni simula una notificación.</p>{% endif %}
+  {% if ready!=cards|length %}<p class="hint">Los destinatarios necesitan tener el pase guardado en Google Wallet. Vuelve y desmarca los contactos que no lo tienen. No se enviará silenciosamente solo a una parte de tu selección.</p>{% endif %}
+  <button type="button" disabled>Enviar mensaje · requisitos pendientes</button>
+  <p class="hint">Seleccionar y revisar no equivale a enviar. No se exige una casilla adicional de permiso Wallet; Google y los ajustes del teléfono controlan los avisos.</p>
+</section>
+<section class="panel"><h2>Destinatarios seleccionados</h2>{% for c in cards %}<div class="list-row"><span><strong>{{ c.name }}</strong>{% for reason in blockers(c) %}<small>{{ reason }}</small>{% else %}<small>Listo para mensajes Wallet</small>{% endfor %}</span></div>{% endfor %}</section>
+{% endblock %}
