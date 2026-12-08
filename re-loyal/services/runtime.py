@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def build_id(root=ROOT):
     digest = hashlib.sha256()
     paths = [root / 'app.py', root / 'config.py']
+    paths.extend(root / name for name in ('requirements.txt', 'requirements.lock') if (root / name).is_file())
     for directory in ('web', 'domain', 'repositories', 'services', 'templates', 'static'):
         paths.extend(p for p in (root / directory).rglob('*')
                      if p.is_file() and '__pycache__' not in p.parts)
@@ -97,7 +98,13 @@ def serve(config, factory, *, host='127.0.0.1', before_serve=None, worker=None):
             if worker:
                 worker.start()
             print_runtime(config, app.config['BUILD_ID'], host)
-            server.serve_forever()
+            if worker:
+                server.timeout = 1
+                while worker.alive():
+                    server.handle_request()
+                raise ValueError('El worker terminó inesperadamente. Servidor detenido; los trabajos permanecen en la base.')
+            else:
+                server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:

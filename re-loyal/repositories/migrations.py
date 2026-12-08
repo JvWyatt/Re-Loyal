@@ -1,0 +1,117 @@
+"""Migraciones por versión, atómicas y con backup consistente antes del cambio."""
+from pathlib import Path
+import sqlite3
+from uuid import uuid4
+
+from repositories.schema import SCHEMA, CAMPAIGNS
+
+CURRENT_VERSION = 4
+
+JOBS = '''
+CREATE TABLE wallet_jobs (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('program','card','revoke','message')),
+ business_id TEXT NOT NULL REFERENCES businesses(id), card_id TEXT,
+ payload TEXT NOT NULL DEFAULT '{}', dedupe_key TEXT NOT NULL UNIQUE,
+ status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','done','failed','uncertain','cancelled')),
+ attempts INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL DEFAULT 0,
+ lease_until INTEGER NOT NULL DEFAULT 0, claimed_by TEXT, last_error TEXT,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX wallet_jobs_ready ON wallet_jobs(status,available_at,lease_until);
+CREATE INDEX wallet_jobs_card ON wallet_jobs(business_id,card_id);
+CREATE TABLE worker_heartbeats (
+ id TEXT PRIMARY KEY, pid INTEGER NOT NULL, build TEXT NOT NULL, last_seen INTEGER NOT NULL);
+'''
+
+
+def statements(db, script):
+    # Nuestros DDL no contienen triggers ni literales con punto y coma.
+    # No usar executescript: haría commit implícito rompiendo rollback.
+    for statement in script.split(';'):
+        if statement.strip():
+            db.execute(statement)
+
+
+def _upgrade(db, target):
+    if target == 1:
+        statements(db, SCHEMA)
+    elif target == 2:
+        db.execute('ALTER TABLE cards ADD COLUMN cycle INTEGER NOT NULL DEFAULT 1')
+        db.execute('ALTER TABLE cards ADD COLUMN wallet_consent INTEGER NOT NULL DEFAULT 0')
+        db.execute('ALTER TABLE movements RENAME TO movements_v1')
+        db.execute('''CREATE TABLE movements (
+            id TEXT PRIMARY KEY, business_id TEXT NOT NULL, card_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('stamp','redeem')), day TEXT NOT NULL,
+            actor_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+            quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity>0),
+            cycle INTEGER NOT NULL DEFAULT 1, test INTEGER NOT NULL DEFAULT 0,
+            operation_key TEXT NOT NULL,
+            FOREIGN KEY(business_id,card_id) REFERENCES cards(business_id,id),
+            UNIQUE(business_id,operation_key))''')
+        db.execute('''INSERT INTO movements SELECT id,business_id,card_id,kind,day,actor_id,
+            created_at,1,1,0,id FROM movements_v1''')
+        db.execute('DROP TABLE movements_v1')
+        db.execute('''CREATE UNIQUE INDEX movement_daily ON movements
+            (business_id,card_id,kind,day,cycle) WHERE test=0''')
+        db.execute('CREATE INDEX movements_tenant ON movements(business_id,card_id)')
+    elif target == 3:
+        statements(db, CAMPAIGNS)
+        db.execute('ALTER TABLE cycle_resets ADD COLUMN test INTEGER NOT NULL DEFAULT 1')
+        db.execute('''CREATE TABLE wallet_revocations (
+            id TEXT PRIMARY KEY, business_id TEXT NOT NULL REFERENCES businesses(id),
+            card_id TEXT NOT NULL UNIQUE, object_id TEXT NOT NULL UNIQUE, class_id TEXT NOT NULL,
+            actor_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending', error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt INTEGER NOT NULL DEFAULT 0)''')
+    elif target == 4:
+        statements(db, JOBS)
+
+
+def migrate(path, *, failpoint=None):
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError('La base no puede ser un enlace simbólico.')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.touch(mode=0o600, exist_ok=False)
+    backups = []
+    with sqlite3.connect(path, timeout=15) as db:
+        db.execute('PRAGMA foreign_keys=ON')
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if tables and not {'businesses','users','programs','cards','movements'}.issubset(tables):
+            raise ValueError('Base no compatible. No se modificó el archivo.')
+        version = db.execute('PRAGMA user_version').fetchone()[0]
+        if version > CURRENT_VERSION:
+            raise ValueError('Versión de base no compatible.')
+        existing = bool(tables)
+        while version < CURRENT_VERSION:
+            db.execute('BEGIN IMMEDIATE')
+            # Otro migrador pudo terminar mientras esperábamos el lock SQLite.
+            current = db.execute('PRAGMA user_version').fetchone()[0]
+            if current != version:
+                db.rollback(); version = current
+                continue
+            target = version + 1
+            try:
+                if existing:
+                    backup = path.with_name(path.stem + f'.pre-v{target}.sqlite3')
+                    if backup.exists():
+                        backup = path.with_name(path.stem + f'.pre-v{target}.{uuid4().hex}.sqlite3')
+                    backup.touch(mode=0o600, exist_ok=False)
+                    # El lock escritor ya impide cambios concurrentes, pero aún no alteramos datos.
+                    with sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True) as source, sqlite3.connect(backup) as snapshot:
+                        source.backup(snapshot)
+                        if snapshot.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+                            raise ValueError('No se pudo verificar la copia previa a migrar.')
+                    backups.append(backup)
+                _upgrade(db, target)
+                if failpoint:
+                    failpoint(db, target)
+                if db.execute('PRAGMA foreign_key_check').fetchall():
+                    raise ValueError('La migración produciría referencias inválidas.')
+                db.execute(f'PRAGMA user_version={target}')
+                db.commit(); version = target
+            except Exception:
+                db.rollback()
+                raise
+        db.execute('PRAGMA journal_mode=WAL')
+    return backups

@@ -7,12 +7,57 @@ from domain.program import PlatformError
 from services.google_wallet import GoogleWallet, WalletError
 from services.jwt_service import save_link
 from services.platform_service import now
+from repositories.jobs import enqueue
+from uuid import uuid4
 
 
 class WalletSync:
     def __init__(self, store):
         self.store, self.config = store, store.config
         self.wallet = GoogleWallet(self.config)
+
+    def request_sync(self, bid, cid=None, *, force_program=False):
+        if self.config.mode != 'real':
+            return False
+        key = 'manual:'+uuid4().hex
+        with self.store.repo.transaction() as db:
+            if cid:
+                self.store._card(db, bid, cid)
+            enqueue(db, 'card' if cid else 'program', bid, cid=cid,
+                    key=key, payload={'force_program': force_program})
+        self._inline_test_job(key)
+        return True
+
+    def request_refresh(self, bid):
+        if self.config.mode != 'real':
+            return
+        keys = ['refresh:'+uuid4().hex]
+        with self.store.repo.transaction() as db:
+            enqueue(db, 'program', bid, key=keys[0], payload={'force_program': True})
+            for card in db.execute('SELECT id FROM cards WHERE business_id=?', (bid,)).fetchall():
+                keys.append('refresh-card:'+uuid4().hex)
+                enqueue(db, 'card', bid, cid=card['id'], key=keys[-1])
+        for key in keys:
+            self._inline_test_job(key)
+
+    def request_revocations(self, bid):
+        if self.config.mode != 'real':
+            return
+        keys = []
+        with self.store.repo.transaction() as db:
+            for row in db.execute("SELECT id,card_id FROM wallet_revocations WHERE business_id=? AND status='pending'", (bid,)).fetchall():
+                keys.append('manual-revoke:'+uuid4().hex)
+                enqueue(db, 'revoke', bid, cid=row['card_id'], key=keys[-1],
+                        payload={'revocation': row['id']})
+        for key in keys:
+            self._inline_test_job(key)
+
+    def _inline_test_job(self, key):
+        if self.config.environment == 'test':
+            from services.wallet_worker import WalletWorker
+            with self.store.repo.read() as db:
+                job = db.execute('SELECT id FROM wallet_jobs WHERE dedupe_key=?', (key,)).fetchone()[0]
+            WalletWorker(self.store, sync=self).run_once(job_id=job)
 
     def public_image(self, uri):
         if uri.startswith('https://'):
@@ -112,7 +157,7 @@ class WalletSync:
     def pending(self, limit=25):
         if self.config.mode != 'real':
             return 0
-        with self.store.repo.transaction() as db:
+        with self.store.repo.read() as db:
             rows = db.execute('''SELECT c.business_id,c.id FROM cards c JOIN businesses b ON b.id=c.business_id
                 WHERE c.wallet_state IN ('pending','disabled') AND c.next_attempt<=? AND b.active=1
                 ORDER BY c.created_at LIMIT ?''', (int(time.time()), limit)).fetchall()
@@ -130,14 +175,15 @@ class WalletSync:
                 count += bool(self.sync(bid, card['id']))
         return count
 
-    def revoke_pending(self, bid=None, *, limit=25):
+    def revoke_pending(self, bid=None, *, limit=25, revocation_id=None):
         if self.config.mode != 'real':
             return 0
         tick = int(time.time())
-        with self.store.repo.transaction() as db:
+        with self.store.repo.read() as db:
             rows = db.execute('''SELECT * FROM wallet_revocations WHERE status='pending'
-                AND (? IS NULL OR business_id=?) AND (? IS NOT NULL OR next_attempt<=?) LIMIT ?''',
-                (bid, bid, bid, tick, limit)).fetchall()
+                AND (? IS NULL OR business_id=?) AND (? IS NOT NULL OR next_attempt<=?)
+                AND (? IS NULL OR id=?) LIMIT ?''',
+                (bid, bid, bid, tick, revocation_id, revocation_id, limit)).fetchall()
         completed = 0
         for row in rows:
             tick = int(time.time())

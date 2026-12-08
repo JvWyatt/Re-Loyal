@@ -15,6 +15,7 @@ from domain.program import EnrollmentConflict, PlatformError, default_program, p
 from repositories.platform import PlatformRepository
 from services.card_art import brand_defaults
 from services.notifications import enqueue
+from repositories.jobs import enqueue as enqueue_job
 
 
 def now():
@@ -27,7 +28,7 @@ def uid():
 
 class PlatformService:
     def __init__(self, path, config):
-        self.repo = PlatformRepository(path)
+        self.repo = PlatformRepository(path, initialize=config.environment == 'test')
         self.config = config
         self.dummy_hash = generate_password_hash(secrets.token_hex(16))
 
@@ -70,7 +71,7 @@ class PlatformService:
 
     def login(self, email, password, peer):
         self.limit('login:' + peer, 20)
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             row = db.execute('SELECT * FROM users WHERE email=?', ((email or '').strip().lower(),)).fetchone()
         valid = check_password_hash(row['password_hash'] if row else self.dummy_hash, password or '')
         if not row or not valid:
@@ -78,7 +79,7 @@ class PlatformService:
         return dict(row)
 
     def user(self, identifier, auth_tag=None):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             row = db.execute('SELECT * FROM users WHERE id=?', (identifier,)).fetchone()
             if row and (not auth_tag or not hmac.compare_digest(
                     hashlib.sha256(row['password_hash'].encode()).hexdigest(), auth_tag)):
@@ -90,7 +91,7 @@ class PlatformService:
             return {k: row[k] for k in ('id', 'email', 'role', 'business_id')} if row else None
 
     def businesses(self):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             rows = [dict(r) for r in db.execute('''SELECT b.*, u.email,p.draft,p.published,
                 (SELECT COUNT(*) FROM cards WHERE business_id=b.id) AS customers,
                 (SELECT COALESCE(SUM(quantity),0) FROM movements WHERE business_id=b.id AND kind='stamp') AS stamps,
@@ -141,7 +142,7 @@ class PlatformService:
             raise PlatformError('Correo ya utilizado.') from None
 
     def business(self, bid=None, slug=None):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             row = db.execute('SELECT * FROM businesses WHERE ' + ('id=?' if bid else 'slug=?'),
                              (bid or slug,)).fetchone()
             if not row or not row['active']:
@@ -149,7 +150,7 @@ class PlatformService:
             return dict(row)
 
     def program(self, bid, published=False):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             row = db.execute('SELECT * FROM programs WHERE business_id=?', (bid,)).fetchone()
             if not row or (published and not row['published']):
                 raise PlatformError('Programa aún no publicado.')
@@ -182,7 +183,16 @@ class PlatformService:
             db.execute('INSERT INTO program_versions VALUES(?,?,?)', (bid, row['revision'] + 1, json.dumps(p)))
             db.execute('UPDATE businesses SET name=? WHERE id=?', (p['business'], bid))
             db.execute("UPDATE cards SET version=version+1,wallet_state=?,next_attempt=0 WHERE business_id=?",
-                       ('pending' if self.config.mode == 'real' else 'disabled', bid))
+                        ('pending' if self.config.mode == 'real' else 'disabled', bid))
+            if self.config.mode == 'real':
+                enqueue_job(db, 'program', bid, key=f'program:{bid}:{row["revision"]+1}')
+                for card in db.execute('SELECT id FROM cards WHERE business_id=?', (bid,)).fetchall():
+                    self.queue_card(db, bid, card['id'])
+
+    def queue_card(self, db, bid, cid):
+        if self.config.mode == 'real':
+            version = db.execute('SELECT version FROM cards WHERE business_id=? AND id=?', (bid, cid)).fetchone()[0]
+            enqueue_job(db, 'card', bid, cid=cid, key=f'card:{cid}:{version}')
 
     def event(self, db, bid, cid, kind):
         eid = uid()
@@ -212,6 +222,7 @@ class PlatformService:
                  int(data.get('marketing') == 'yes'), p['goal'], now(),
                   'pending' if self.config.mode == 'real' else 'disabled', int(data.get('wallet_consent') == 'yes')))
             self.event(db, bid, cid, 'welcome')
+            self.queue_card(db, bid, cid)
             revision = db.execute('SELECT revision FROM programs WHERE business_id=?', (bid,)).fetchone()[0]
             for kind, accepted in (('terms', True), ('whatsapp', data.get('marketing') == 'yes'),
                                    ('wallet', data.get('wallet_consent') == 'yes')):
@@ -221,7 +232,7 @@ class PlatformService:
 
     def recover(self, bid, number, code):
         number = phone(number)
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             row = db.execute('SELECT * FROM cards WHERE business_id=? AND phone=?', (bid, number)).fetchone()
             digest = hashlib.sha256((code or '').encode()).hexdigest()
             if not row or not hmac.compare_digest(row['recovery_hash'], digest):
@@ -229,7 +240,7 @@ class PlatformService:
             return row['id']
 
     def card(self, bid, cid):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             return self._card(db, bid, cid)
 
     @staticmethod
@@ -240,7 +251,7 @@ class PlatformService:
         return dict(row)
 
     def cards(self, bid, query=''):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             return [dict(r) for r in db.execute('''SELECT * FROM cards WHERE business_id=?
                 AND (instr(lower(name),lower(?))>0 OR instr(phone,?)>0 OR id=?) ORDER BY created_at DESC''',
                 (bid, query, query, query))]
@@ -287,6 +298,7 @@ class PlatformService:
             db.execute(f'''UPDATE cards SET {field},version=version+1,wallet_state=?,next_attempt=0
                 WHERE business_id=? AND id=?''', ('pending' if self.config.mode == 'real' else 'disabled', bid, cid))
             self.event(db, bid, cid, kind)
+            self.queue_card(db, bid, cid)
             if kind == 'stamp' and card['stamps'] + quantity == card['goal']:
                 self.event(db, bid, cid, 'reward_earned')
 
@@ -309,6 +321,7 @@ class PlatformService:
                 wallet_state=?,next_attempt=0 WHERE business_id=? AND id=?''',
                 ('pending' if self.config.mode == 'real' else 'disabled', bid, cid))
             self.event(db, bid, cid, 'cycle_started')
+            self.queue_card(db, bid, cid)
 
     @staticmethod
     def authorize_operator(db, bid, actor_id):
@@ -331,8 +344,11 @@ class PlatformService:
             if not object_id and self.config.mode == 'real' and class_id:
                 object_id = class_id.split('.')[0] + '.card-' + cid
             if object_id and class_id:
+                revocation = uid()
                 db.execute('''INSERT INTO wallet_revocations(id,business_id,card_id,object_id,class_id,actor_id,created_at)
-                    VALUES(?,?,?,?,?,?,?)''', (uid(), bid, cid, object_id, class_id, actor_id, now()))
+                    VALUES(?,?,?,?,?,?,?)''', (revocation, bid, cid, object_id, class_id, actor_id, now()))
+                enqueue_job(db, 'revoke', bid, cid=cid, key=f'revoke:{revocation}', payload={'revocation': revocation})
+            db.execute("UPDATE wallet_jobs SET status='cancelled',lease_until=0 WHERE business_id=? AND card_id=? AND kind IN ('card','message') AND status IN ('queued','running')", (bid, cid))
             db.execute('''DELETE FROM notification_attempts WHERE notification_id IN
                 (SELECT n.id FROM notifications n JOIN events e ON e.id=n.event_id WHERE e.business_id=? AND e.card_id=?)''', (bid, cid))
             db.execute('DELETE FROM notifications WHERE event_id IN (SELECT id FROM events WHERE business_id=? AND card_id=?)', (bid, cid))
@@ -344,11 +360,11 @@ class PlatformService:
             return bool(object_id and class_id)
 
     def revocations(self, bid):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             return [dict(r) for r in db.execute('SELECT * FROM wallet_revocations WHERE business_id=? ORDER BY created_at DESC', (bid,))]
 
     def totals(self, bid):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             return {'stamps': db.execute("SELECT COALESCE(SUM(quantity),0) FROM movements WHERE business_id=? AND kind='stamp'", (bid,)).fetchone()[0],
                     'rewards': db.execute("SELECT COUNT(*) FROM movements WHERE business_id=? AND kind='redeem'", (bid,)).fetchone()[0]
                     + db.execute('SELECT COUNT(*) FROM cards WHERE business_id=? AND stamps>=goal AND redeemed=0', (bid,)).fetchone()[0]}
@@ -365,7 +381,8 @@ class PlatformService:
                 db.execute('''UPDATE cards SET name=?,phone=?,marketing=?,version=version+1,
                     wallet_state=?,next_attempt=0 WHERE business_id=? AND id=?''',
                     (name, number, int(data.get('marketing') == 'yes'),
-                      'pending' if self.config.mode == 'real' else 'disabled', bid, cid))
+                       'pending' if self.config.mode == 'real' else 'disabled', bid, cid))
+                self.queue_card(db, bid, cid)
                 if bool(card['marketing']) != (data.get('marketing') == 'yes'):
                     db.execute('INSERT INTO consents VALUES(?,?,?,?,?,?,?)',
                                 (uid(), bid, cid, 'whatsapp', int(data.get('marketing') == 'yes'), 'preferences-v1', now()))
@@ -378,7 +395,7 @@ class PlatformService:
             raise PlatformError('Ese teléfono ya pertenece al programa.') from None
 
     def history(self, bid, cid):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             return [dict(r) for r in db.execute('''SELECT * FROM movements WHERE business_id=? AND card_id=?
                 ORDER BY created_at DESC''', (bid, cid))]
 
@@ -390,10 +407,10 @@ class PlatformService:
                     (SELECT id FROM events WHERE business_id=?) AND status!='sent' ''', (bid,))
 
     def cycle_starts(self, bid, cid):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             return [dict(r) for r in db.execute('SELECT * FROM cycle_resets WHERE business_id=? AND card_id=? ORDER BY cycle DESC', (bid, cid))]
 
     def notifications(self, bid):
-        with self.repo.transaction() as db:
+        with self.repo.read() as db:
             return [dict(r) for r in db.execute('''SELECT n.*,e.kind,e.created_at FROM notifications n
                 JOIN events e ON e.id=n.event_id WHERE e.business_id=? ORDER BY e.created_at DESC LIMIT 100''', (bid,))]

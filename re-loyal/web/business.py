@@ -84,19 +84,21 @@ def create_business_blueprint(store, sync, config):
             store.save_program(tenant(), data)
             if request.form.get('intent') == 'publish':
                 store.publish(tenant())
-                sync.refresh_program(tenant())
+                if config.environment == 'test':
+                    sync.request_refresh(tenant())
                 flash('Cambios publicados. Los pases existentes conservan su QR y progreso.')
                 return redirect(url_for('business.program'), 303)
             flash('Borrador guardado. Publica para aplicar los cambios a las tarjetas.')
             return redirect(url_for('business.program'), 303)
-        with store.repo.transaction() as db:
+        with store.repo.read() as db:
             status = dict(db.execute('SELECT * FROM programs WHERE business_id=?', (tenant(),)).fetchone())
         return render_template('platform/editor.html', program=store.program(tenant()), publication=status)
 
     @bp.post('/publish')
     def publish():
         store.publish(tenant())
-        sync.refresh_program(tenant())
+        if config.environment == 'test':
+            sync.request_refresh(tenant())
         flash('Tarjeta publicada. Los clientes conservan sus sellos.')
         return redirect(url_for('business.qr'), 303)
 
@@ -189,8 +191,8 @@ def create_business_blueprint(store, sync, config):
     @bp.post('/customers/<cid>/<action>')
     def movement(cid, action):
         if action == 'sync':
-            sync.sync(tenant(), cid)
-            flash('Comprobación de Wallet finalizada. Revisa el estado; no confirma el guardado por el cliente.')
+            sync.request_sync(tenant(), cid)
+            flash('Comprobación de Wallet solicitada. Revisa el estado; no confirma el guardado por el cliente.')
         else:
             if action == 'cycle':
                 if request.form.get('confirm') != 'yes' and request.form.get('confirm_test') != 'yes':
@@ -204,7 +206,8 @@ def create_business_blueprint(store, sync, config):
                 store.movement(tenant(), cid, action, g.user['id'], quantity=request.form.get('quantity', '1'),
                                test=is_test, operation_key=request.form.get('operation_key'))
             try:
-                sync.sync(tenant(), cid)
+                if config.environment == 'test':
+                    sync.request_sync(tenant(), cid)
             except WalletError:
                 pass  # El movimiento ya está confirmado y el outbox permite reintento.
             flash('Cambios guardados en la tarjeta.')
@@ -217,8 +220,8 @@ def create_business_blueprint(store, sync, config):
             if request.form.get('confirm') != cid:
                 raise PlatformError('Confirma la eliminación de este cliente.')
             queued = store.delete_customer(tenant(), cid, g.user['id'])
-            if queued:
-                sync.revoke_pending(tenant())
+            if queued and config.environment == 'test':
+                sync.request_revocations(tenant())
             flash('Cliente eliminado. Su teléfono puede registrarse de nuevo.' +
                   (' La baja de su pase se comprueba en Ajustes.' if queued else ''))
             return redirect(url_for('business.customers'), 303)
@@ -226,8 +229,8 @@ def create_business_blueprint(store, sync, config):
 
     @bp.post('/wallet/retry')
     def retry_wallet():
-        sync.refresh_program(tenant())
-        sync.revoke_pending(tenant())
+        sync.request_refresh(tenant())
+        sync.request_revocations(tenant())
         return redirect(url_for('business.settings'), 303)
 
     @bp.get('/rewards')
@@ -269,7 +272,7 @@ def create_business_blueprint(store, sync, config):
 
     @bp.post('/customers/messages/<campaign>/<recipient>/check')
     def check_message(campaign, recipient):
-        campaigns.deliver(tenant(), campaign, recipient, g.user['id'], reconcile=True)
+        campaigns.request_reconcile(tenant(), campaign, recipient, g.user['id'])
         return redirect(url_for('business.message', campaign=campaign), 303)
 
     @bp.route('/settings', methods=['GET', 'POST'])
@@ -278,7 +281,7 @@ def create_business_blueprint(store, sync, config):
             store.communications(tenant(), request.form.get('communications') == 'yes')
             flash('Preferencia de WhatsApp guardada. Este canal todavía no envía mensajes.')
             return redirect(url_for('business.settings'), 303)
-        with store.repo.transaction() as db:
+        with store.repo.read() as db:
             program_status = dict(db.execute('SELECT * FROM programs WHERE business_id=?', (tenant(),)).fetchone())
         return render_template('platform/settings.html', business=store.business(tenant()),
                                notifications=store.notifications(tenant()), wallet=program_status,

@@ -30,7 +30,7 @@ def create_customer_blueprint(store, sync):
 
     def attempt_sync(bid, cid):
         try:
-            sync.sync(bid, cid)
+            sync.request_sync(bid, cid)
         except WalletError:
             pass
 

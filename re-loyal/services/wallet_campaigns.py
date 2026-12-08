@@ -7,6 +7,7 @@ import json
 from domain.program import PlatformError, text
 from services.google_wallet import GoogleWallet, WalletError, WalletMessageRejected
 from services.platform_service import now, uid
+from repositories.jobs import enqueue
 
 SEGMENTS = {'eq': 'Igual a', 'gt': 'Mayor que', 'lt': 'Menor que', 'between': 'Entre'}
 STATUS = {'draft': 'Por confirmar', 'queued': 'Pendiente', 'sending': 'Procesando',
@@ -20,7 +21,7 @@ class WalletCampaigns:
         self.wallet = GoogleWallet(store.config)
 
     def criteria(self, bid, comparison='eq', amount='', maximum='', query='', wallet='all'):
-        with self.store.repo.transaction() as db:
+        with self.store.repo.read() as db:
             program = db.execute('SELECT published,draft FROM programs WHERE business_id=?', (bid,)).fetchone()
             if not program:
                 raise PlatformError('Programa no disponible.')
@@ -118,7 +119,7 @@ class WalletCampaigns:
         return campaign
 
     def campaign(self, bid, campaign):
-        with self.store.repo.transaction() as db:
+        with self.store.repo.read() as db:
             row = db.execute('SELECT * FROM wallet_campaigns WHERE business_id=? AND id=?', (bid, campaign)).fetchone()
             if not row:
                 raise PlatformError('Mensaje no disponible.')
@@ -139,22 +140,37 @@ class WalletCampaigns:
                 db.execute('UPDATE wallet_campaigns SET confirmed_at=? WHERE business_id=? AND id=?', (now(), bid, campaign))
                 db.execute("UPDATE wallet_recipients SET status='queued' WHERE business_id=? AND campaign_id=? AND status='draft'",
                            (bid, campaign))
-        # Los leases evitan duplicados incluso si se confirma desde varias pestañas.
-        if background:
-            from threading import Thread
-            Thread(target=self.process, args=(bid, campaign, actor), daemon=True).start()
-        else:
+                for recipient in db.execute('SELECT id,card_id FROM wallet_recipients WHERE business_id=? AND campaign_id=?', (bid, campaign)).fetchall():
+                    enqueue(db, 'message', bid, cid=recipient['card_id'], key='message:'+recipient['id'],
+                            payload={'campaign': campaign, 'recipient': recipient['id']})
+        # Solo tests explícitos usan el mismo dispatcher en línea, con transporte inyectado.
+        if not background and self.store.config.environment == 'test':
             self.process(bid, campaign, actor)
 
     def process(self, bid, campaign, actor):
-        _, recipients = self.campaign(bid, campaign)
-        for row in [r for r in recipients if r['status'] == 'queued']:
-            try:
-                self.deliver(bid, campaign, row['id'], actor)
-            except PlatformError as problem:
-                with self.store.repo.transaction() as db:
-                    db.execute("UPDATE wallet_recipients SET status='failed',error=? WHERE id=? AND status='queued'",
-                               (str(problem), row['id']))
+        from services.wallet_worker import WalletWorker
+        with self.store.repo.read() as db:
+            jobs = [r[0] for r in db.execute("SELECT id FROM wallet_jobs WHERE business_id=? AND kind='message' AND json_extract(payload,'$.campaign')=? AND status='queued'", (bid, campaign))]
+        worker = WalletWorker(self.store, campaigns=self)
+        for job in jobs:
+            worker.run_once(job_id=job)
+
+    def request_reconcile(self, bid, campaign, recipient_id, actor):
+        key = 'reconcile:'+uid()
+        with self.store.repo.transaction() as db:
+            self.authorize(db, bid, actor)
+            row = db.execute('SELECT status FROM wallet_recipients WHERE business_id=? AND campaign_id=? AND id=?', (bid, campaign, recipient_id)).fetchone()
+            if not row:
+                raise PlatformError('Destinatario no disponible.')
+            if row['status'] not in ('sending', 'unknown'):
+                return
+            enqueue(db, 'message', bid, key=key,
+                    payload={'campaign': campaign, 'recipient': recipient_id, 'reconcile': True})
+        if self.store.config.environment == 'test':
+            from services.wallet_worker import WalletWorker
+            with self.store.repo.read() as db:
+                job = db.execute('SELECT id FROM wallet_jobs WHERE dedupe_key=?', (key,)).fetchone()[0]
+            WalletWorker(self.store, campaigns=self).run_once(job_id=job)
 
     @staticmethod
     def summary(recipients):
@@ -226,7 +242,7 @@ class WalletCampaigns:
                        (status, error, recipient_id, bid))
 
     def history(self, bid):
-        with self.store.repo.transaction() as db:
+        with self.store.repo.read() as db:
             return [dict(r) for r in db.execute('''SELECT c.*,COUNT(r.id) AS recipients,
                 SUM(r.status='accepted') AS accepted FROM wallet_campaigns c
                 JOIN wallet_recipients r ON r.campaign_id=c.id

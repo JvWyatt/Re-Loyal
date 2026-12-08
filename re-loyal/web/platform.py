@@ -2,6 +2,7 @@
 import json
 import re
 import sqlite3
+import time
 from functools import wraps
 from pathlib import Path
 
@@ -58,7 +59,7 @@ def register_platform(app, config, db_path, asset_dir):
         managed = None
         if g.user and g.business_id and request.path.startswith('/business'):
             managed = store.business(g.business_id)
-            with store.repo.transaction() as db:
+            with store.repo.read() as db:
                 row = db.execute('SELECT draft,published FROM programs WHERE business_id=?',
                                  (g.business_id,)).fetchone()
             managed['logo'] = json.loads(row['published'] or row['draft'])['logo']
@@ -73,7 +74,13 @@ def register_platform(app, config, db_path, asset_dir):
 
     @app.get('/healthz')
     def health():
-        return {'status': 'ok', 'build': app.config['BUILD_ID']}
+        with store.repo.read() as db:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            heartbeat = db.execute('SELECT MAX(last_seen) FROM worker_heartbeats').fetchone()[0]
+            jobs = {r[0]: r[1] for r in db.execute('SELECT status,COUNT(*) FROM wallet_jobs GROUP BY status')}
+        return {'status': 'ok', 'build': app.config['BUILD_ID'], 'schema': version,
+                'worker': 'active' if heartbeat and int(time.time())-heartbeat < 120 else 'not_seen_or_stale',
+                'jobs': jobs}, {'Cache-Control': 'no-store'}
 
     @app.after_request
     def version_header(response):
@@ -117,7 +124,7 @@ def register_platform(app, config, db_path, asset_dir):
     @app.get('/art/<bid>/<int:revision>/<int:balance>.png')
     def wallet_art(bid, revision, balance):
         store.business(bid)
-        with store.repo.transaction() as db:
+        with store.repo.read() as db:
             row = db.execute('SELECT design FROM program_versions WHERE business_id=? AND revision=?',
                              (bid, revision)).fetchone()
         if not row:

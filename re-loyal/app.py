@@ -8,7 +8,9 @@ from flask import Flask
 from config import Config
 from services.google_wallet import GoogleWallet, WalletError
 from services.lan_service import detect_lan_ip, private_ipv4
-from services.runtime import build_id, serve, print_runtime
+from services.runtime import build_id, serve, print_runtime, ProcessLock
+from repositories.migrations import migrate
+from services.wallet_worker import WorkerProcess, WalletWorker
 from web import register_web
 from web.security import install_security
 
@@ -48,8 +50,10 @@ def main(argv=None):
     mode.add_argument('--lan-test', action='store_true',
                        help='Pruebas móviles en Wi-Fi privada; exige DEMO. Nunca emite tarjetas.')
     mode.add_argument('--seed-demo', action='store_true', help='Crea cuentas ficticias explícitamente; no sobrescribe datos.')
-    mode.add_argument('--sync-wallet', action='store_true', help='Procesa hasta 25 tarjetas pendientes de sincronización REAL.')
+    mode.add_argument('--sync-wallet', action='store_true', help='Adopta hasta 25 pendientes históricos en la cola; no llama a Google. Se procesan en el siguiente arranque.')
     mode.add_argument('--check-config', action='store_true', help='Valida configuración y muestra versión sin arrancar ni llamar a Google.')
+    mode.add_argument('--migrate', action='store_true', help='Migra SQLite con backup previo, sin arrancar servicios ni llamar a Google.')
+    mode.add_argument('--worker', action='store_true', help='Worker foreground sobre base ya migrada; para supervisor WSGI, no otro servidor web.')
     parser.add_argument('--lan-ip', help='IPv4 privada de la computadora si la detección elige otra interfaz.')
     parser.add_argument('--port', type=int, help='Puerto temporal; no modifica .env.')
     parser.add_argument('--loyalty-tests', action='store_true',
@@ -82,6 +86,11 @@ def main(argv=None):
             print('RE-LOYAL: credenciales cargadas; OAuth y consulta de LoyaltyClass correctos. '
                   'No se crearon recursos ni se verificó el guardado de tarjetas.')
             return 0
+        if args.migrate:
+            with ProcessLock(settings.database), ProcessLock(settings.database, 'worker'):
+                backups = migrate(settings.database)
+            print(f'Base migrada a v4. Copias previas: {len(backups)}. No se llamó a Google.')
+            return 0
         settings.validate_runtime()
         if settings.mode == 'real':
             GoogleWallet(settings).load_credentials()
@@ -89,13 +98,32 @@ def main(argv=None):
             print_runtime(settings, build_id())
             print('Solo diagnóstico local: no se iniciaron servicios ni se llamó a Google.')
             return 0
+        if args.worker:
+            import signal
+            from threading import Event
+            from services.platform_service import PlatformService
+            stop = Event()
+            previous = signal.signal(signal.SIGTERM, lambda *_: stop.set())
+            try:
+                WalletWorker(PlatformService(settings.database, settings)).run(stop)
+            except KeyboardInterrupt:
+                stop.set()
+            finally:
+                signal.signal(signal.SIGTERM, previous)
+            return 0
         if args.seed_demo or args.sync_wallet:
-            app = create_app(settings)
-            if args.seed_demo:
-                app.extensions['platform'].seed()
-                print('Cuentas ficticias creadas. Consulta README.md; cambia las claves antes de cualquier exposición pública.')
-            else:
-                print('Tarjetas sincronizadas:', app.extensions['wallet_sync'].pending())
+            with ProcessLock(settings.database), ProcessLock(settings.database, 'worker'):
+                if args.seed_demo:
+                    if settings.environment == 'production':
+                        raise ValueError('No se permite seed-demo en producción.')
+                    migrate(settings.database)
+                app = create_app(settings)
+                if args.seed_demo:
+                    app.extensions['platform'].seed()
+                    print('Cuentas ficticias creadas. Consulta README.md; cambia las claves antes de cualquier exposición pública.')
+                else:
+                    print('Pendientes históricos registrados:', WalletWorker(app.extensions['platform']).adopt_pending())
+                    print('No se llamó a Google. El próximo arranque procesará esos trabajos autorizados.')
             return 0
     except (ValueError, WalletError) as exc:
         print(str(exc))
@@ -111,11 +139,19 @@ def main(argv=None):
         print('Si la IP pertenece a VPN/otra interfaz, reinicia con --lan-ip IP_DE_TU_WIFI. Detener: Ctrl+C.')
     try:
         serve(settings, lambda: create_app(settings, lan_ip=lan_ip),
-              host='0.0.0.0' if lan_ip else '127.0.0.1')
+              host='0.0.0.0' if lan_ip else '127.0.0.1',
+              before_serve=lambda: migrate_for_startup(settings), worker=WorkerProcess(settings))
     except ValueError as exc:
         print(str(exc))
         return 1
     return 0
+
+
+def migrate_for_startup(settings):
+    with ProcessLock(settings.database, 'worker'):
+        backups = migrate(settings.database)
+    if backups:
+        print(f'Migración SQLite completada; {len(backups)} copias previas privadas.', flush=True)
 
 
 if __name__ == '__main__':

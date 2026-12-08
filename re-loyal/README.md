@@ -1,6 +1,6 @@
 # RE-LOYAL
 
-> **Referencia principal del proyecto:** [README de la raíz](../README.md). Para instalación, configuración y ejecución prevalece ese documento. Esta guía conserva recorridos y detalles de la aplicación; las decisiones de consolidación pendientes están en [la auditoría integral](docs/auditoria-consolidacion.md). Los informes de etapas anteriores no son procedimientos alternativos de arranque.
+> **Referencia principal:** [README de la raíz](../README.md). Para instalación, configuración y ejecución prevalece ese documento. [Resultados de consolidación 0–2](docs/consolidacion-etapas-0-2.md). La auditoría y verificaciones anteriores son antecedentes, no procedimientos alternativos de arranque.
 
 Plataforma de fidelización para locales: Flask/Jinja, SQLite y JavaScript sin framework. Administrador, negocio y cliente comparten una aplicación con permisos e identidad separados. Logo oficial `RL.png` servido sin modificaciones junto al nombre **RE-LOYAL**.
 
@@ -10,7 +10,7 @@ Desde `re-loyal/`:
 
 ```bash
 source .venv/bin/activate           # Windows: .venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.lock
 python app.py                      # http://127.0.0.1:5000
 ```
 
@@ -38,7 +38,7 @@ No usar estas claves públicas para desplegar. El servidor Flask es para desarro
 
 Negocio y administrador en contexto del local pueden eliminarlo. Se borran tarjeta, movimientos, recompensas, consentimientos, eventos y asociaciones de notificaciones/campañas; las campañas compartidas permanecen para sus otros destinatarios. Se actualizan totales y se libera el teléfono inmediatamente. Registrarlo de nuevo crea **otro ID**, no recupera el pase eliminado ni acepta el código de recuperación anterior.
 
-Si tenía objeto Google, una cola mínima sin nombre/teléfono conserva los IDs necesarios para expirar/redactar el pase. Se solicita la baja inmediatamente en REAL; ante fallos o trabajos en curso queda pendiente. **Ajustes → Actualizar pendientes** o `--sync-wallet` reintentan. Google no ofrece DELETE de LoyaltyObject ni retirada forzosa del teléfono: el pase se marca `EXPIRED`, el QR viejo deja de identificar un cliente válido y la persona puede borrarlo de su Wallet. Un PNG guardado fuera de RE-LOYAL no puede borrarse remotamente; el servidor siempre valida el QR antes de un movimiento.
+Si tenía objeto Google, una cola mínima sin nombre/teléfono conserva los IDs necesarios para expirar/redactar el pase. La baja se registra atómicamente y el worker intenta ese pase concreto; ante fallos queda pendiente con backoff. **Ajustes → Actualizar pendientes** solicita reintento del local. Google no ofrece DELETE de LoyaltyObject ni retirada forzosa del teléfono: el pase se marca `EXPIRED`, el QR viejo deja de identificar un cliente válido y la persona puede borrarlo de su Wallet. Un PNG guardado fuera de RE-LOYAL no puede borrarse remotamente; el servidor siempre valida el QR antes de un movimiento.
 
 Las copias de seguridad son snapshots de recuperación y pueden contener datos anteriores; no se afirma borrado forense de backups o páginas SQLite.
 
@@ -46,23 +46,13 @@ Las copias de seguridad son snapshots de recuperación y pueden contener datos a
 
 ```bash
 python app.py --loyalty-tests
-# Misma prueba con sincronización Google real:
-GOOGLE_WALLET_MODE=real python app.py --loyalty-tests
 ```
 
 En **Dar sellos → Probar el ciclo** añade una cantidad personalizada y confirma. Queda auditada como prueba, nunca excede los sellos pendientes. El uso normal sigue siendo un sello por cliente/día (zona horaria del servidor). Nuevos ciclos normales no necesitan este flag.
 
-## Teléfono en la misma Wi-Fi
+## Teléfono y HTTPS
 
-```bash
-python app.py --lan-test
-# También permitir login y gestión del negocio desde el teléfono:
-python app.py --lan-test --lan-business
-# Ejemplo de interfaz/puerto explícitos:
-python app.py --lan-test --lan-business --lan-ip 192.168.1.20 --port 5050
-```
-
-Abre `http://IP:PUERTO/p/gol-dorado` como cliente y `http://IP:PUERTO/login` como negocio. Usa el QR de Compartir: no contiene localhost. Sin `--lan-business`, las áreas del negocio siguen limitadas a la computadora; el administrador general permanece en loopback durante estas pruebas. LAN es opt-in, privada y solo DEMO, sin llamadas Google. HTTP Wi-Fi no cifra contraseñas/datos: **solo cuentas y datos ficticios**, sin abrir firewall, túneles ni publicar el servidor.
+Los flags históricos `--lan-test`/`--lan-business` se conservan cubiertos por fixtures explícitas; **no son el arranque habitual**. Desarrollo usa Google real y rechaza ese modo HTTP/DEMO. El acceso móvil HTTPS y publicación de imágenes se resolverán en etapas posteriores; no se inicia un túnel ni se expone la aplicación automáticamente. No uses localhost de la computadora como dirección desde el teléfono.
 
 ### Cámara y foto
 
@@ -74,11 +64,12 @@ La foto se decodifica en el navegador, no se sube. El bundle ZXing 0.1.5 y su li
 
 ```bash
 python app.py --check-wallet       # OAuth + GET, solo lectura
-GOOGLE_WALLET_MODE=real python app.py
-GOOGLE_WALLET_MODE=real python app.py --sync-wallet
+python app.py --check-config       # Sin red ni DB
+python app.py                      # Web + worker; desarrollo REAL
+python app.py --sync-wallet        # Solo adopción explícita de hasta 25 históricos, con servicios detenidos
 ```
 
-PowerShell: `$env:GOOGLE_WALLET_MODE='real'; python app.py`. REAL puede crear/actualizar pases al publicar/inscribir/otorgar; no lo uses como prueba inocua de interfaz. DEMO local no llama a Google y no es el Demo Mode del emisor, donde solo cuentas Google autorizadas pueden guardar pases.
+No alternes GOOGLE_WALLET_MODE: desarrollo/producción usan REAL; test conserva dobles explícitos. Publicar/inscribir/otorgar puede crear/actualizar pases mediante el worker: usa recursos autorizados de desarrollo. El Demo Mode del emisor Google es independiente y conserva sus restricciones. `--sync-wallet` no llama a Google por sí mismo, pero autoriza procesar los trabajos adoptados en el próximo arranque.
 
 ### Color y actualización de pases existentes
 
@@ -102,7 +93,7 @@ Las casillas individuales permiten marcar cualquier cliente, sin confundir selec
 
 Seleccionar todos incluye los elegibles de **todas las páginas**, con exclusiones individuales; la selección y el borrador persisten al paginar en la misma pestaña. Cambiar criterios (incluido Google Wallet) limpia la selección. El servidor resuelve y valida los IDs contra el local y el filtro firmado (vigencia de una hora), rechazando selecciones obsoletas. DEMO no simula aceptación de mensajes. El campo y registros históricos del antiguo permiso Wallet se conservan sin migrar ni convertirlos en consentimientos ficticios, pero ya no afectan a los envíos ni se muestran como controles activos.
 
-Sin el límite anterior de 50 ni lotes manuales de 10: al confirmar, el servidor procesa toda la cola en segundo plano y la pantalla consulta su estado. Si el proceso se interrumpe, los destinatarios quedan en DB: reanudar pendientes no repite aceptados ni inciertos. Un trabajo marcado «Procesando» por una interrupción se comprueba sin reenviar, después de su lease de cinco minutos. El hilo local no sustituye un worker de producción supervisado.
+Sin el límite anterior de 50 ni lotes manuales de 10: al confirmar, se registran jobs por destinatario y el worker supervisado los procesa; la pantalla consulta su estado. Si se interrumpe, los jobs nuevos se recuperan de DB después del lease (hasta 15 minutos tras cierre forzado). Los aceptados no se repiten y los inciertos se comprueban por GET, nunca por otro POST. No hay hilos daemon de campañas. Los pendientes históricos sin job no se adoptan automáticamente.
 
 Máximo 3 avisos/pase/24 h, hasta 10 mensajes en un objeto y cuotas adicionales de Google. No se borran mensajes anteriores silenciosamente. Se muestran resultados aceptados, parciales, fallidos o inciertos. «Aceptado por Google» no significa entregado/leído/push recibido. Un resultado incierto se concilia por GET sin repetir el POST a ciegas. WhatsApp no es necesario para este canal. [Verificación de segmentación y envío](docs/verification-segmentation.md).
 
@@ -120,20 +111,21 @@ Teléfono + código privado recuperan la sesión; no hay SMS/OTP ficticio. Mis d
 
 | Variable | Uso |
 |---|---|
-| `GOOGLE_WALLET_MODE` | demo / real explícito |
+| `APP_ENV` | development / test / production; desarrollo y producción usan Google REAL |
+| `GOOGLE_WALLET_MODE` | Legado, solo fixtures test; no cambia el producto habitual |
 | `GOOGLE_WALLET_ISSUER_ID` | Emisor numérico; cambiarlo tras emitir requiere migración |
 | `GOOGLE_WALLET_SERVICE_ACCOUNT_FILE` | JSON privado existente, nunca servido al navegador |
 | `GOOGLE_WALLET_CLASS_SUFFIX` | Prefijo de IDs persistentes |
 | `GOOGLE_WALLET_LOGO_URL` | Logo inicial al seed; el editor guarda el de cada local |
 | `GOOGLE_WALLET_ORIGINS` | Orígenes de enlaces firmados, separados por comas |
-| `SECRET_KEY` | Clave privada estable de sesiones; si falta es efímera |
+| `SECRET_KEY` | Privada y estable; desarrollo persiste session.key si falta; producción exige clave explícita |
 | `PORT` | 5000 por defecto |
 | `PLATFORM_DATABASE` | `instance/platform.sqlite3` por defecto |
 | `PUBLIC_BASE_URL` | Origen de enlaces públicos, opcional; LAN usa su IP explícita |
 | `PUBLIC_ASSET_BASE_URL` | Hosting HTTPS para logos subidos que Google deba descargar |
 | `LOYALTY_TEST_TOOLS` | 0 normalmente; preferir flag temporal --loyalty-tests |
 
-Las variables históricas `GOOGLE_WALLET_STAMP_*_URL` se conservan por compatibilidad, no son controles del editor nuevo. `.env`, credenciales, DB y uploads excluidos de Git. La DB piloto anterior `demo-mobile.sqlite3` se conserva intacta y separada. Esquema v3 con backup `platform.pre-v3.sqlite3` antes de migrar una v2; conserva datos e IDs. WhatsApp solo dispone de eventos/plantillas/outbox bloqueado sin proveedor; [arquitectura futura](docs/notifications.md).
+Las variables históricas `GOOGLE_WALLET_STAMP_*_URL` se conservan por compatibilidad, no son controles del editor nuevo. `.env`, credenciales, DB y uploads excluidos de Git. La DB piloto anterior `demo-mobile.sqlite3` se conserva intacta y separada. Esquema v4: migraciones explícitas por CLI con backup consistente antes de cada versión; las fábricas operativas no migran. WhatsApp solo dispone del contrato histórico bloqueado sin proveedor; no se añade ninguno.
 
 ## Validar
 
