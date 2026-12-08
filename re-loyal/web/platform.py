@@ -15,6 +15,7 @@ from services.platform_service import PlatformService
 from services.wallet_sync import WalletSync
 from services.wallet_design import preview as wallet_preview
 from services.card_service import qr_data
+from services.push import readiness as push_readiness
 from web.security import FormSecurityError, bound_csrf, csrf_token, require_csrf
 
 
@@ -72,6 +73,7 @@ def register_platform(app, config, db_path, asset_dir):
                 'managed_business': managed, 'test_tools': config.test_tools,
                 'contrast': contrast_color,
                 'public_art': bool(config.asset_base or config.public_base.startswith('https://')),
+                'push_status': push_readiness(config),
                 'wallet_preview': wallet_preview, 'preview_qr': qr_data('VISTA-PREVIA'),
                 'app_environment': config.environment,
                 'admin_managing': admin_managing, 'build': app.config['BUILD_ID']}
@@ -134,6 +136,20 @@ def register_platform(app, config, db_path, asset_dir):
         if not row:
             abort(404)
         p = json.loads(row['design'])
+        if not 0 <= balance <= p['goal']:
+            abort(404)
+        return app.response_class(render_card(p, balance, asset_dir, uploads), mimetype='image/png')
+
+    @app.get('/art/terms/<tid>/<int:balance>.png')
+    def wallet_terms_art(tid, balance):
+        """Sellos gráficos del pase: condiciones inmutables y sin datos personales."""
+        if not re.fullmatch(r'[a-f0-9]{32}', tid):
+            abort(404)
+        with store.repo.read() as db:
+            row = db.execute('SELECT body FROM loyalty_terms WHERE id=?', (tid,)).fetchone()
+        if not row:
+            abort(404)
+        p = json.loads(row['body'])
         if not 0 <= balance <= p['goal']:
             abort(404)
         return app.response_class(render_card(p, balance, asset_dir, uploads), mimetype='image/png')

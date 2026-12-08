@@ -11,7 +11,8 @@ from uuid import uuid4
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from domain.program import EnrollmentConflict, PlatformError, default_program, phone, text, validate_program
+from domain.program import (EnrollmentConflict, PlatformError, default_program, email_address,
+                            phone, text, validate_program)
 from repositories.platform import PlatformRepository
 from services.card_art import brand_defaults
 from services.notifications import enqueue
@@ -156,6 +157,10 @@ class PlatformService:
                 raise PlatformError('Programa aún no publicado.')
             return json.loads(row['published' if published else 'draft'])
 
+    def loyalty(self):
+        from services.loyalty_programs import LoyaltyPrograms
+        return LoyaltyPrograms(self)
+
     def save_program(self, bid, data):
         previous = self.program(bid)
         data = dict(data)
@@ -174,21 +179,77 @@ class PlatformService:
         with self.repo.transaction() as db:
             row = db.execute('SELECT * FROM programs WHERE business_id=?', (bid,)).fetchone()
             p = validate_program(json.loads(row['draft']))
-            if row['published'] and db.execute('SELECT 1 FROM cards WHERE business_id=?', (bid,)).fetchone():
-                if json.loads(row['published'])['goal'] != p['goal']:
-                    raise PlatformError('No puedes cambiar la meta con tarjetas emitidas. Conserva la meta actual.')
-            if row['published'] and json.loads(row['published']) == p:
+            if row['published'] and json.loads(row['published']) == p and row['terms_id']:
                 return
-            db.execute('UPDATE programs SET published=?,revision=revision+1,wallet_error=NULL WHERE business_id=?',
-                       (json.dumps(p), bid))
-            db.execute('INSERT INTO program_versions VALUES(?,?,?)', (bid, row['revision'] + 1, json.dumps(p)))
-            db.execute('UPDATE businesses SET name=? WHERE id=?', (p['business'], bid))
-            db.execute("UPDATE cards SET version=version+1,wallet_state=?,next_attempt=0 WHERE business_id=?",
-                        ('pending' if self.config.mode == 'real' else 'disabled', bid))
-            if self.config.mode == 'real':
-                enqueue_job(db, 'program', bid, key=f'program:{bid}:{row["revision"]+1}')
-                for card in db.execute('SELECT id FROM cards WHERE business_id=?', (bid,)).fetchall():
-                    self.queue_card(db, bid, card['id'])
+            self._publish(db, bid, p, policy='finish', reason='Publicación')
+
+    def _publish(self, db, bid, program, *, policy='finish', actor=None, operation=None, reason='Publicación'):
+        """Publicación atómica con condiciones inmutables y transición revisada."""
+        from services.loyalty_programs import LoyaltyPrograms, economic
+        if policy not in ('finish', 'carry', 'reset'):
+            raise PlatformError('Política de transición inválida.')
+        if actor:
+            self.authorize_operator(db, bid, actor)
+        if policy != 'finish' and not actor:
+            raise PlatformError('La transición requiere un operador y revisión explícita.')
+        if operation and db.execute('SELECT 1 FROM loyalty_transitions WHERE id=? AND business_id=?',
+                                    (operation, bid)).fetchone():
+            return False
+        previous = db.execute('SELECT * FROM programs WHERE business_id=?', (bid,)).fetchone()
+        if not previous:
+            raise PlatformError('Programa no disponible.')
+        old = json.loads(previous['published']) if previous['published'] else None
+        changed = not old or economic(old) != economic(program)
+        terms_id = previous['terms_id']
+        if changed or not terms_id:
+            # Cada cambio económico crea condiciones nuevas; las anteriores no se reescriben.
+            terms_id = uid()
+            db.execute('INSERT INTO loyalty_terms(id,business_id,body,created_at,source) VALUES(?,?,?,?,?)',
+                       (terms_id, bid, json.dumps(program), now(), 'published'))
+        loyalty = LoyaltyPrograms(self)
+        affected = 0
+        for row in db.execute('SELECT * FROM cards WHERE business_id=?', (bid,)).fetchall():
+            card = dict(row)
+            loyalty.reward(db, card)
+            if not changed:
+                if card['terms_id'] != terms_id and not card['stamps'] and not card['redeemed']:
+                    db.execute('UPDATE cards SET terms_id=?,goal=? WHERE business_id=? AND id=?',
+                               (terms_id, program['goal'], bid, card['id']))
+                continue
+            if not card['stamps'] and not card['redeemed']:
+                # Ciclo vacío: puede adoptar las condiciones nuevas sin perder nada.
+                db.execute('UPDATE cards SET terms_id=?,goal=? WHERE business_id=? AND id=?',
+                           (terms_id, program['goal'], bid, card['id']))
+                continue
+            if policy == 'finish':
+                # El ciclo en curso termina con sus condiciones originales.
+                continue
+            loyalty.archive(db, card, reason, actor, operation)
+            if policy == 'carry' and not card['redeemed'] and card['stamps'] < card['goal']:
+                value = card['stamps'] + card['credit']
+            else:
+                value = card['credit'] if policy == 'carry' else 0
+            balance = min(value, program['goal'])
+            db.execute('''UPDATE cards SET cycle=cycle+1,terms_id=?,goal=?,stamps=?,credit=?,redeemed=0,
+                wallet_state=?,next_attempt=0 WHERE business_id=? AND id=?''',
+                       (terms_id, program['goal'], balance, max(0, value - program['goal']),
+                        'pending' if self.config.mode == 'real' else 'disabled', bid, card['id']))
+            loyalty.reward(db, self._card(db, bid, card['id']))
+            affected += 1
+        db.execute('UPDATE programs SET published=?,terms_id=?,revision=revision+1,wallet_error=NULL WHERE business_id=?',
+                   (json.dumps(program), terms_id, bid))
+        db.execute('INSERT INTO program_versions VALUES(?,?,?)', (bid, previous['revision'] + 1, json.dumps(program)))
+        db.execute('UPDATE businesses SET name=? WHERE id=?', (program['business'], bid))
+        db.execute("UPDATE cards SET version=version+1,wallet_state=?,next_attempt=0 WHERE business_id=?",
+                   ('pending' if self.config.mode == 'real' else 'disabled', bid))
+        if policy != 'finish' or actor:
+            db.execute('''INSERT INTO loyalty_transitions(id,business_id,actor_id,policy,reason,affected,created_at)
+                VALUES(?,?,?,?,?,?,?)''', (operation or uid(), bid, actor, policy, reason, affected, now()))
+        if self.config.mode == 'real':
+            enqueue_job(db, 'program', bid, key=f'program:{bid}:{previous["revision"]+1}')
+            for card in db.execute('SELECT id FROM cards WHERE business_id=?', (bid,)).fetchall():
+                self.queue_card(db, bid, card['id'])
+        return True
 
     def queue_card(self, db, bid, cid):
         if self.config.mode == 'real':
@@ -203,10 +264,11 @@ class PlatformService:
     def enroll(self, bid, data, current_id=None):
         name = text(data.get('name', ''), 'Nombre', 80)
         number = phone(data.get('phone', ''))
+        email = email_address(data.get('email', ''))
         if data.get('consent') != 'yes':
             raise PlatformError('Acepta las condiciones del programa.')
         with self.repo.transaction() as db:
-            row = db.execute('''SELECT p.published FROM programs p JOIN businesses b ON b.id=p.business_id
+            row = db.execute('''SELECT p.published,p.terms_id FROM programs p JOIN businesses b ON b.id=p.business_id
                 WHERE p.business_id=? AND b.active=1''', (bid,)).fetchone()
             if not row or not row['published']:
                 raise PlatformError('Programa no disponible.')
@@ -217,16 +279,18 @@ class PlatformService:
                     return old['id'], None
                 raise EnrollmentConflict('Este número de teléfono ya está registrado en este local. Recupera tu tarjeta con tu código privado; no se creó un duplicado.')
             cid, recovery = uid(), secrets.token_hex(16)
-            db.execute('''INSERT INTO cards(id,business_id,name,phone,recovery_hash,consent_at,marketing,
-                goal,created_at,wallet_state,wallet_consent) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
-                (cid, bid, name, number, hashlib.sha256(recovery.encode()).hexdigest(), now(),
+            db.execute('''INSERT INTO cards(id,business_id,name,phone,email,recovery_hash,consent_at,marketing,
+                goal,created_at,wallet_state,wallet_consent,terms_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (cid, bid, name, number, email, hashlib.sha256(recovery.encode()).hexdigest(), now(),
                  int(data.get('marketing') == 'yes'), p['goal'], now(),
-                  'pending' if self.config.mode == 'real' else 'disabled', int(data.get('wallet_consent') == 'yes')))
+                  'pending' if self.config.mode == 'real' else 'disabled', int(data.get('wallet_consent') == 'yes'),
+                  row['terms_id']))
             self.event(db, bid, cid, 'welcome')
             self.queue_card(db, bid, cid)
             revision = db.execute('SELECT revision FROM programs WHERE business_id=?', (bid,)).fetchone()[0]
             for kind, accepted in (('terms', True), ('whatsapp', data.get('marketing') == 'yes'),
-                                   ('wallet', data.get('wallet_consent') == 'yes')):
+                                   ('wallet', data.get('wallet_consent') == 'yes'),
+                                   ('email', bool(email))):
                 db.execute('INSERT INTO consents VALUES(?,?,?,?,?,?,?)',
                            (uid(), bid, cid, kind, int(accepted), str(revision), now()))
         return cid, recovery
@@ -298,6 +362,15 @@ class PlatformService:
             field = f'stamps=stamps+{quantity}' if kind == 'stamp' else 'redeemed=1'
             db.execute(f'''UPDATE cards SET {field},version=version+1,wallet_state=?,next_attempt=0
                 WHERE business_id=? AND id=?''', ('pending' if self.config.mode == 'real' else 'disabled', bid, cid))
+            from services.loyalty_programs import LoyaltyPrograms
+            loyalty = LoyaltyPrograms(self)
+            if kind == 'redeem':
+                # El derecho ganado se marca entregado en su ciclo exacto y queda protegido.
+                db.execute('''UPDATE earned_rewards SET status='redeemed',redeemed_at=?
+                    WHERE business_id=? AND card_id=? AND cycle=? AND status='pending' ''',
+                           (now(), bid, cid, card['cycle']))
+            else:
+                loyalty.reward(db, self._card(db, bid, cid))
             self.event(db, bid, cid, kind)
             self.queue_card(db, bid, cid)
             if kind == 'stamp' and card['stamps'] + quantity == card['goal']:
@@ -316,11 +389,20 @@ class PlatformService:
             card = self._card(db, bid, cid)
             if not card['redeemed'] or str(card['cycle']) != str(expected_cycle):
                 raise PlatformError('Primero entrega la recompensa del ciclo actual. No se reinició la tarjeta.')
+            from services.loyalty_programs import LoyaltyPrograms
+            LoyaltyPrograms(self).archive(db, card, 'cycle', actor_id, None)
             db.execute('INSERT INTO cycle_resets VALUES(?,?,?,?,?,?,?)',
                        (uid(), bid, cid, card['cycle'] + 1, actor_id, now(), int(test)))
-            db.execute('''UPDATE cards SET cycle=cycle+1,stamps=0,redeemed=0,version=version+1,
-                wallet_state=?,next_attempt=0 WHERE business_id=? AND id=?''',
-                ('pending' if self.config.mode == 'real' else 'disabled', bid, cid))
+            published = db.execute('SELECT published,terms_id FROM programs WHERE business_id=?', (bid,)).fetchone()
+            goal = json.loads(published['published'])['goal'] if published and published['published'] else card['goal']
+            value, credit = card['credit'] or 0, 0
+            if value > goal:
+                credit, value = value - goal, goal
+            db.execute('''UPDATE cards SET cycle=cycle+1,stamps=?,credit=?,redeemed=0,goal=?,terms_id=?,
+                version=version+1,wallet_state=?,next_attempt=0 WHERE business_id=? AND id=?''',
+                (value, credit, goal, published['terms_id'] if published else card['terms_id'],
+                 'pending' if self.config.mode == 'real' else 'disabled', bid, cid))
+            LoyaltyPrograms(self).reward(db, self._card(db, bid, cid))
             self.event(db, bid, cid, 'cycle_started')
             self.queue_card(db, bid, cid)
 
@@ -353,8 +435,13 @@ class PlatformService:
             db.execute('''DELETE FROM notification_attempts WHERE notification_id IN
                 (SELECT n.id FROM notifications n JOIN events e ON e.id=n.event_id WHERE e.business_id=? AND e.card_id=?)''', (bid, cid))
             db.execute('DELETE FROM notifications WHERE event_id IN (SELECT id FROM events WHERE business_id=? AND card_id=?)', (bid, cid))
-            for table in ('wallet_recipients', 'consents', 'events', 'cycle_resets', 'movements'):
+            db.execute('''DELETE FROM push_deliveries WHERE recipient_id IN
+                (SELECT id FROM push_recipients WHERE business_id=? AND card_id=?)''', (bid, cid))
+            for table in ('push_recipients', 'push_subscriptions', 'earned_rewards', 'card_archive',
+                          'customer_audit', 'wallet_recipients', 'consents', 'events', 'cycle_resets', 'movements'):
                 db.execute(f'DELETE FROM {table} WHERE business_id=? AND card_id=?', (bid, cid))
+            db.execute('''DELETE FROM push_campaigns WHERE business_id=? AND NOT EXISTS
+                (SELECT 1 FROM push_recipients WHERE campaign_id=push_campaigns.id)''', (bid,))
             db.execute('''DELETE FROM wallet_campaigns WHERE business_id=? AND NOT EXISTS
                 (SELECT 1 FROM wallet_recipients WHERE campaign_id=wallet_campaigns.id)''', (bid,))
             db.execute('DELETE FROM cards WHERE business_id=? AND id=?', (bid, cid))
@@ -373,20 +460,32 @@ class PlatformService:
     def update_customer(self, bid, cid, data):
         name = text(data.get('name', ''), 'Nombre', 80)
         number = phone(data.get('phone', ''))
+        email = email_address(data.get('email', ''))
         try:
             with self.repo.transaction() as db:
                 card = self._card(db, bid, cid)
                 digest = hashlib.sha256(data.get('recovery_code', '').encode()).hexdigest()
                 if number != card['phone'] and not hmac.compare_digest(digest, card['recovery_hash']):
                     raise PlatformError('Para cambiar teléfono necesitas tu código privado de recuperación.')
-                db.execute('''UPDATE cards SET name=?,phone=?,marketing=?,version=version+1,
+                db.execute('''UPDATE cards SET name=?,phone=?,email=?,marketing=?,version=version+1,
                     wallet_state=?,next_attempt=0 WHERE business_id=? AND id=?''',
-                    (name, number, int(data.get('marketing') == 'yes'),
+                    (name, number, email, int(data.get('marketing') == 'yes'),
                        'pending' if self.config.mode == 'real' else 'disabled', bid, cid))
                 self.queue_card(db, bid, cid)
+                changed = {key: value for key, value in
+                           (('name', name), ('phone', number), ('email', email))
+                           if str(card[key] or '') != value}
+                if changed:
+                    db.execute('''INSERT INTO customer_audit(id,business_id,card_id,actor_id,kind,detail,created_at)
+                        VALUES(?,?,?,?,?,?,?)''',
+                        (uid(), bid, cid, data.get('actor_id') or '', 'profile',
+                         json.dumps({'fields': sorted(changed)}), now()))
                 if bool(card['marketing']) != (data.get('marketing') == 'yes'):
                     db.execute('INSERT INTO consents VALUES(?,?,?,?,?,?,?)',
                                 (uid(), bid, cid, 'whatsapp', int(data.get('marketing') == 'yes'), 'preferences-v1', now()))
+                if bool(card['email']) != bool(email):
+                    db.execute('INSERT INTO consents VALUES(?,?,?,?,?,?,?)',
+                                (uid(), bid, cid, 'email', int(bool(email)), 'preferences-v1', now()))
                 # wallet_consent se conserva como dato histórico; no autoriza ni bloquea
                 # mensajes Google. hasUsers determina su disponibilidad.
                 if data.get('marketing') != 'yes':
@@ -398,6 +497,16 @@ class PlatformService:
     def history(self, bid, cid):
         with self.repo.read() as db:
             return [dict(r) for r in db.execute('''SELECT * FROM movements WHERE business_id=? AND card_id=?
+                ORDER BY created_at DESC''', (bid, cid))]
+
+    def earned_rewards(self, bid, cid):
+        with self.repo.read() as db:
+            return [dict(r) for r in db.execute('''SELECT * FROM earned_rewards WHERE business_id=? AND card_id=?
+                ORDER BY cycle DESC''', (bid, cid))]
+
+    def customer_audit(self, bid, cid):
+        with self.repo.read() as db:
+            return [dict(r) for r in db.execute('''SELECT * FROM customer_audit WHERE business_id=? AND card_id=?
                 ORDER BY created_at DESC''', (bid, cid))]
 
     def communications(self, bid, enabled):

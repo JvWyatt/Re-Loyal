@@ -1,5 +1,11 @@
 # Rediseño de producto y consolidación Wallet/PWA
 
+> **Etapa histórica v5.** La ampliación vigente v6 —promociones, condiciones y
+> recompensas protegidas, gestión de clientes/email opcional, sellos gráficos en
+> Wallet y Web Push— se documenta en los README y en el [cierre de la propuesta de
+> evolución](propuestas/2026-12-08-programas-editor-notificaciones.md#10-cierre-del-alcance-inicial).
+> Donde este informe difiera, prevalecen esas referencias actuales.
+
 ## Entregado
 
 1. AppShell Mobile First con barra inferior por iconos y navegación lateral adaptativa;

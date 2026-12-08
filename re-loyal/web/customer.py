@@ -95,12 +95,41 @@ def create_customer_blueprint(store, sync):
         return current_app.response_class(image, mimetype='image/png',
                                          headers={'Content-Disposition': 'attachment; filename=mi-tarjeta.png'})
 
+    @bp.post('/push/subscribe')
+    def push_subscribe(slug):
+        b, _ = context(slug)
+        store.limit('push:' + (request.remote_addr or ''), 30)
+        c = current_card(b)
+        from services.push import PushCampaigns, readiness
+        status = readiness(store.config)
+        if not status['ready']:
+            return {'ok': False, 'reason': status['reason']}, 400
+        try:
+            PushCampaigns(store).subscribe(b['id'], c['id'], request.form.get('subscription', ''))
+        except PlatformError as error:
+            return {'ok': False, 'reason': str(error)}, 400
+        return {'ok': True}, {'Cache-Control': 'no-store'}
+
+    @bp.post('/push/unsubscribe')
+    def push_unsubscribe(slug):
+        b, _ = context(slug)
+        store.limit('push:' + (request.remote_addr or ''), 30)
+        c = current_card(b)
+        from services.push import PushCampaigns
+        try:
+            PushCampaigns(store).unsubscribe(b['id'], c['id'], request.form.get('endpoint', ''))
+        except PlatformError as error:
+            return {'ok': False, 'reason': str(error)}, 400
+        return {'ok': True}, {'Cache-Control': 'no-store'}
+
     @bp.route('/profile', methods=['GET', 'POST'])
     def profile(slug):
         b, p = context(slug)
         c = current_card(b)
         if request.method == 'POST':
-            store.update_customer(b['id'], c['id'], request.form)
+            data = request.form.to_dict()
+            data['actor_id'] = 'self:' + c['id']
+            store.update_customer(b['id'], c['id'], data)
             attempt_sync(b['id'], c['id'])
             return redirect(url_for('customer.card', slug=slug), 303)
         return render_template('platform/profile.html', program=p, card=c, slug=slug)

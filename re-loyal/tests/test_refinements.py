@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 
 from domain.program import PlatformError, default_program
+from repositories.migrations import CURRENT_VERSION
 from repositories.platform import SCHEMA, PlatformRepository
 from tests.test_platform import platform, actor, enroll, login, post
 from tests.test_wallet_platform import transport, setup
@@ -78,7 +79,7 @@ def test_migration_v1_keeps_history_and_ids(tmp_path):
     PlatformRepository(path)
     PlatformRepository(path)  # La migración no se repite.
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0]==5
+        assert db.execute('PRAGMA user_version').fetchone()[0]==CURRENT_VERSION
         assert db.execute('SELECT id,stamps,object_id,cycle,wallet_consent FROM cards').fetchone()==('c',1,'123.original',1,0)
         assert db.execute('SELECT id,quantity,cycle,test,operation_key FROM movements').fetchone()==('m',1,1,0,'m')
         assert db.execute('PRAGMA foreign_key_check').fetchall()==[]

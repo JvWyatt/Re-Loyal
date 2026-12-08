@@ -11,7 +11,9 @@ from PIL import Image, ImageOps
 from domain.program import PlatformError, validate_program
 from services.card_service import qr_data
 from services.google_wallet import WalletError
+from services.loyalty_programs import economic
 from services.platform_service import uid
+from services.push import PushCampaigns, readiness as push_readiness
 from services.wallet_campaigns import SEGMENTS, STATUS, WalletCampaigns
 from web.platform import role
 
@@ -20,9 +22,25 @@ def create_business_blueprint(store, sync, config):
     bp = Blueprint('business', __name__, url_prefix='/business')
     bp.before_request(role('business')(lambda: None))
     campaigns = WalletCampaigns(store)
+    push = PushCampaigns(store)
 
     def signer():
         return URLSafeTimedSerializer(current_app.secret_key, salt='wallet-selection-v1')
+
+    def transition_signer():
+        return URLSafeTimedSerializer(current_app.secret_key, salt='loyalty-transition-v1')
+
+    def published_program():
+        try:
+            return store.program(tenant(), True)
+        except PlatformError:
+            return None
+
+    def review_required(program):
+        published = published_program()
+        if not published or economic(validate_program(published)) == economic(validate_program(program)):
+            return False
+        return any(card['stamps'] or card['redeemed'] for card in store.cards(tenant()))
 
     def selection_snapshot():
         try:
@@ -103,6 +121,9 @@ def create_business_blueprint(store, sync, config):
             data = editor_data()
             store.save_program(tenant(), data)
             if request.form.get('intent') == 'publish':
+                if review_required(store.program(tenant())):
+                    flash('Revisa cómo afecta el cambio a las tarjetas en curso antes de publicar.')
+                    return redirect(url_for('business.program_review'), 303)
                 store.publish(tenant())
                 if config.environment == 'test':
                     sync.request_refresh(tenant())
@@ -114,6 +135,45 @@ def create_business_blueprint(store, sync, config):
             status = dict(db.execute('SELECT * FROM programs WHERE business_id=?', (tenant(),)).fetchone())
         status['has_draft_changes'] = bool(status['published'] and validate_program(json.loads(status['draft'])) != validate_program(json.loads(status['published'])))
         return render_template('platform/editor.html', program=validate_program(store.program(tenant())), publication=status)
+
+    @bp.get('/program/review')
+    def program_review():
+        draft = store.program(tenant())
+        if not review_required(draft):
+            flash('No hay tarjetas en curso afectadas por el borrador.')
+            return redirect(url_for('business.program'), 303)
+        loyalty = store.loyalty()
+        labels = {'finish': 'Terminar el ciclo con las condiciones originales',
+                  'carry': 'Terminar y trasladar el avance al ciclo nuevo',
+                  'reset': 'Reiniciar el ciclo con las condiciones nuevas'}
+        reviews = []
+        for policy, label in labels.items():
+            rows, fingerprint = loyalty.impacts(tenant(), policy)
+            token = transition_signer().dumps({'bid': tenant(), 'actor': g.user['id'],
+                                               'policy': policy, 'expected': fingerprint,
+                                               'operation': uid()})
+            reviews.append({'policy': policy, 'label': label, 'rows': rows, 'token': token,
+                            'affected': sum(row['old'] != row['new'] or row['old_goal'] != row['new_goal']
+                                            for row in rows)})
+        return render_template('platform/program_review.html', program=draft, reviews=reviews,
+                               published=published_program())
+
+    @bp.post('/program/apply')
+    def program_apply():
+        try:
+            review = transition_signer().loads(request.form.get('review_token', ''), max_age=3600)
+        except BadSignature:
+            raise PlatformError('La revisión caducó. Vuelve a revisar el impacto.') from None
+        if review['bid'] != tenant() or review['actor'] != g.user['id']:
+            raise PlatformError('La revisión pertenece a otro local o cuenta.')
+        if request.form.get('confirm') != 'yes':
+            raise PlatformError('Confirma que revisaste el impacto antes de aplicar la transición.')
+        store.loyalty().transition(tenant(), g.user['id'], review['policy'],
+                                   request.form.get('reason', ''), review['expected'], review['operation'])
+        if config.environment == 'test':
+            sync.request_refresh(tenant())
+        flash('Programa publicado con la transición revisada. Los derechos ganados quedaron protegidos.')
+        return redirect(url_for('business.program'), 303)
 
     @bp.post('/publish')
     def publish():
@@ -143,7 +203,7 @@ def create_business_blueprint(store, sync, config):
                     image = ImageOps.exif_transpose(image).convert('RGBA')
                     image.thumbnail((1200, 1200))
                     if purpose == 'hero':
-                        image = ImageOps.fit(image,(1032,336),method=Image.Resampling.LANCZOS)
+                        image = ImageOps.fit(image,(1032,812),method=Image.Resampling.LANCZOS)
                     out = io.BytesIO()
                     image.save(out, 'PNG', optimize=True)
         except (OSError, ValueError, Image.DecompressionBombWarning, Image.DecompressionBombError):
@@ -239,6 +299,74 @@ def create_business_blueprint(store, sync, config):
             flash('Cambios guardados en la tarjeta.')
         return redirect(url_for('business.scan', code=cid), 303)
 
+    @bp.get('/customers/<cid>')
+    def customer_detail(cid):
+        card = store.card(tenant(), cid)
+        return render_template('platform/customer_detail.html', card=card,
+                               history=store.history(tenant(), cid),
+                               rewards=store.earned_rewards(tenant(), cid),
+                               audit=store.customer_audit(tenant(), cid),
+                               operation_key=uid())
+
+    @bp.post('/customers/<cid>/edit')
+    def edit_customer(cid):
+        data = request.form.to_dict()
+        data['actor_id'] = g.user['id']
+        store.update_customer(tenant(), cid, data)
+        if config.environment == 'test':
+            sync.request_sync(tenant(), cid)
+        flash('Datos del cliente actualizados.')
+        return redirect(url_for('business.customer_detail', cid=cid), 303)
+
+    @bp.route('/customers/<cid>/restart', methods=['GET', 'POST'])
+    def restart_customer(cid):
+        card = store.card(tenant(), cid)
+        if request.method == 'POST':
+            if request.form.get('confirm') != cid:
+                raise PlatformError('Confirma el reinicio de este cliente.')
+            store.loyalty().restart_card(tenant(), cid, g.user['id'],
+                                         request.form.get('reason', ''), card['version'],
+                                         request.form.get('operation_key') or uid())
+            if config.environment == 'test':
+                sync.request_sync(tenant(), cid)
+            flash('Tarjeta reiniciada en un ciclo nuevo. El historial y los derechos anteriores quedaron archivados.')
+            return redirect(url_for('business.customer_detail', cid=cid), 303)
+        return render_template('platform/restart_customer.html', card=card, operation_key=uid())
+
+    @bp.post('/customers/reset')
+    def bulk_reset():
+        ids = request.form.getlist('cards')[:200]
+        if not ids:
+            raise PlatformError('Selecciona al menos un cliente.')
+        if request.form.get('confirm') != 'yes':
+            raise PlatformError('Confirma el reinicio de los clientes seleccionados.')
+        reason = request.form.get('reason', 'Reinicio masivo revisado')
+        loyalty, done = store.loyalty(), 0
+        for cid in dict.fromkeys(ids):
+            try:
+                card = store.card(tenant(), cid)
+                loyalty.restart_card(tenant(), cid, g.user['id'], reason, card['version'], uid())
+                done += 1
+            except PlatformError:
+                continue
+        flash(f'{done} tarjeta(s) reiniciadas. Revisa el historial de cada cliente.')
+        return redirect(url_for('business.customers'), 303)
+
+    @bp.route('/promotions', methods=['GET', 'POST'])
+    def promotions():
+        if request.method == 'POST':
+            store.loyalty().schedule(tenant(), g.user['id'], request.form)
+            flash('Promoción programada. Se aplicará al llegar la fecha, con la transición elegida.')
+            return redirect(url_for('business.promotions'), 303)
+        return render_template('platform/promotions.html', promotions=store.loyalty().promotions(tenant()),
+                               published=published_program())
+
+    @bp.post('/promotions/<pid>/finish')
+    def finish_promotion(pid):
+        store.loyalty().finish(tenant(), pid, g.user['id'])
+        flash('Promoción finalizada y condiciones base restauradas cuando correspondía.')
+        return redirect(url_for('business.promotions'), 303)
+
     @bp.route('/customers/<cid>/delete', methods=['GET', 'POST'])
     def delete_customer(cid):
         card = store.card(tenant(), cid)
@@ -312,6 +440,50 @@ def create_business_blueprint(store, sync, config):
     def check_message(campaign, recipient):
         campaigns.request_reconcile(tenant(), campaign, recipient, g.user['id'])
         return redirect(url_for('business.message', campaign=campaign), 303)
+
+    @bp.get('/push')
+    def push_compose():
+        from datetime import datetime, timedelta, timezone
+        default = (datetime.now(timezone.utc) + timedelta(days=1)).strftime('%Y-%m-%dT%H:%M')
+        return render_template('platform/push.html', recipients=push.recipients(tenant()),
+                               readiness=push_readiness(config), default_expiry=default)
+
+    @bp.post('/push/prepare')
+    def push_prepare():
+        readiness = push_readiness(config)
+        if not readiness['ready']:
+            raise PlatformError(readiness['reason'])
+        store.limit('push-campaign:' + g.user['id'], 20)
+        campaign = push.prepare(tenant(), g.user['id'], request.form.get('header'),
+                                request.form.get('body'), request.form.get('expires_at'),
+                                card_ids=request.form.getlist('cards') or None)
+        return redirect(url_for('business.push_review', campaign=campaign), 303)
+
+    @bp.get('/push/<campaign>')
+    def push_review(campaign):
+        content, deliveries = push.campaign(tenant(), campaign)
+        summary = {}
+        for delivery in deliveries:
+            summary[delivery['recipient_status']] = summary.get(delivery['recipient_status'], 0) + 1
+        return render_template('platform/push_review.html', campaign=content,
+                               recipients=len({d['recipient_id'] for d in deliveries}), summary=summary,
+                               ready=push_readiness(config)['ready'])
+
+    @bp.post('/push/<campaign>/send')
+    def push_send(campaign):
+        if request.form.get('confirm') != 'yes':
+            raise PlatformError('Revisa el aviso y confirma antes de enviarlo.')
+        count = push.confirm(tenant(), g.user['id'], campaign)
+        flash(f'Aviso en cola para {count} dispositivo(s). Se reintenta sin duplicar.')
+        return redirect(url_for('business.push_review', campaign=campaign), 303)
+
+    @bp.get('/push/<campaign>/status')
+    def push_status(campaign):
+        _, deliveries = push.campaign(tenant(), campaign)
+        summary = {}
+        for delivery in deliveries:
+            summary[delivery['status']] = summary.get(delivery['status'], 0) + 1
+        return {'pending': bool(summary.get('queued')), 'counts': summary}, {'Cache-Control': 'no-store'}
 
     @bp.route('/settings', methods=['GET', 'POST'])
     def settings():

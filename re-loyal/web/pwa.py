@@ -44,6 +44,23 @@ self.addEventListener('fetch', event => {
   if(event.request.method!=='GET'||event.request.mode!=='navigate') return;
   event.respondWith(fetch(event.request).catch(()=>caches.match('/offline.html')));
 });
+self.addEventListener('push', event => {
+  let data={};
+  try { data = event.data ? event.data.json() : {}; } catch (_) { data = {}; }
+  const title = typeof data.title === 'string' && data.title ? data.title : 'RE-LOYAL';
+  const options = {body: typeof data.body === 'string' ? data.body : '', tag: data.tag || 'reloyal',
+    data: {url: typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/'}};
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(self.clients.matchAll({type:'window', includeUncontrolled:true}).then(list => {
+    for (const client of list) { if ('focus' in client) { try { client.navigate(target); } catch (_) {} return client.focus(); } }
+    if (self.clients.openWindow) return self.clients.openWindow(target);
+    return undefined;
+  }));
+});
 """,mimetype='application/javascript',headers={'Service-Worker-Allowed':'/'})
 
     @bp.get('/offline.html')

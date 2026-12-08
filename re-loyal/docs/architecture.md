@@ -1,12 +1,14 @@
 # Arquitectura de plataforma
 
-## Estado vigente — producto visual y esquema v5
+## Estado vigente — producto visual y esquema v6
 
 El [informe de rediseño](redisenio-producto.md) y [ADR 0004](adr/0004-producto-visual-wallet-pwa.md)
 amplían las etapas 0–2: AppShell adaptativo, mapper único en services/wallet_design.py,
 imágenes cargadas desde dispositivo, saldos nativos y un mensaje propio vigente con
-historial completo, además de PWA sin caché de datos privados. v5 solo añade el tipo
-de mensaje; no transforma movimientos ni genera trabajos históricos al migrar.
+historial completo, además de PWA sin caché de datos privados. v5 añadió el tipo de
+mensaje sin transformar movimientos ni generar trabajos históricos. v6 incorpora
+condiciones inmutables por ciclo, promociones/transiciones, recompensas ganadas,
+archivo y auditoría, correo opcional y Web Push; conserva los datos y jobs anteriores.
 
 Referencia de ejecución: [README raíz](../../README.md). Decisiones: [ADR 0001](adr/0001-consolidacion-aprobada.md), [ADR 0002](adr/0002-entorno-y-ejecucion.md), [ADR 0003](adr/0003-persistencia-y-trabajos-durables.md).
 
@@ -16,7 +18,7 @@ El borrado local es transaccional y completo; `wallet_revocations` conserva IDs 
 
 Los ciclos normales empiezan explícitamente después de entregar la recompensa. El saldo no supera la meta ni se reinicia mientras haya recompensa pendiente. El límite diario también cruza ciclos. Historial, métricas e ID Wallet sobreviven al cambio de ciclo.
 
-El editor actual no expone imágenes de sellos ni color de texto nativo Google. Logo/fondo y módulos adicionales se publican desde el mismo formulario y se aplican a clase/objetos existentes. Se limpian imágenes heredadas que pudieran tapar el color. El PNG y la web usan composición mínima. Ver [mapa UI](ui-map.md), [capacidades actuales](wallet-daily-design.md) y [validación](verification-daily.md).
+El editor no expone controles manuales de sellos ni color de texto nativo Google. Logo/fondo y módulos adicionales se publican desde el mismo formulario y se aplican a clase/objetos existentes. Con HTTPS, `wallet_sync` genera para cada objeto un `heroImage` de progreso a partir de sus condiciones y saldo, sin PII; comparte región con el hero promocional y mantiene campos nativos como alternativa textual. El PNG y la web usan composición mínima. Ver [mapa UI](ui-map.md) y [cierre de evolución](propuestas/2026-12-08-programas-editor-notificaciones.md#10-cierre-del-alcance-inicial); los informes de capacidades/validación anteriores conservan su contexto histórico.
 
 Los informes de refinamiento anteriores describen su momento histórico. Los datos del antiguo permiso Wallet se conservan, pero no autorizan ni bloquean mensajes: el único criterio de destinatario es pase guardado (`has_users`).
 
@@ -38,7 +40,9 @@ repositories/schema.py, migrations.py           esquemas históricos y migracion
 repositories/jobs.py                            enqueue, claim y fencing transaccionales
 services/google_wallet.py, jwt_service.py        transporte y firma reutilizados
 services/wallet_sync.py                         proyección/versiones/leases y bajas dirigidas
+services/loyalty_programs.py                    condiciones, promociones, ciclos y derechos ganados
 services/wallet_campaigns.py                    mensajes Google segmentados y auditados
+services/push.py                                suscripciones/campañas Web Push y VAPID
 services/wallet_worker.py                       dispatcher único y proceso supervisado
 services/runtime.py                             build, locks, puerto y ciclo foreground
 services/card_art.py                            PNG web y banner público sin PII
@@ -50,7 +54,7 @@ SQLite es suficiente para la prueba local. No se introducen ORM, Redis ni worker
 
 ## Publicación
 
-Un programa por negocio: `draft` separado de `published`, contador de revisión y copias inmutables en `program_versions` para banners versionados. Cambiar la meta con tarjetas emitidas se rechaza. Cambios de marca/recompensa/condiciones se publican sin borrar sellos. Clase Wallet estable del programa; objetos individuales estables por tarjeta. No se adoptan clases antiguas por nombre del negocio.
+Un programa por negocio: `draft` separado de `published`, contador de revisión y copias inmutables en `program_versions`. v6 separa además las condiciones económicas (`loyalty_terms`), el ciclo actual y los derechos en `earned_rewards`. Un ciclo no vacío conserva sus condiciones por defecto; `carry`/`reset` exigen impacto revisado, fingerprint vigente, operador y motivo. Los premios ganados no cambian al editar el programa. Clase Wallet estable del programa y objetos individuales estables por tarjeta; no se adoptan clases antiguas por nombre del negocio.
 
 ## Transacción y sincronización
 
@@ -62,10 +66,10 @@ El CLI de desarrollo es el dueño de migración, servidor y worker. Las fábrica
 
 ## Identidad y privacidad
 
-Contraseñas scrypt, sesión firmada HttpOnly/SameSite, CSRF en todos los POST y rate limits persistentes. Clave de sesión privada persistente en desarrollo; producción exige clave explícita. No OTP ficticio: código privado + teléfono para recuperación, código obligatorio al cambiar teléfono. La preferencia comercial histórica es independiente de Wallet. QR individual no permite modificaciones. Uploads raster decodificados/re-encodeados, límites y propiedad del tenant. La descarga remota para PNG usa public_image con controles SSRF; no se promete hosting público de las imágenes subidas.
+Contraseñas scrypt, sesión firmada HttpOnly/SameSite, CSRF en todos los POST y rate limits persistentes. Clave de sesión privada persistente en desarrollo; producción exige clave explícita. No OTP ficticio: código privado + teléfono para recuperación, código obligatorio al cambiar teléfono. El correo es opcional y no habilita recuperación ni envíos. La preferencia comercial histórica es independiente de Wallet; Web Push requiere suscripción propia y conserva VAPID fuera de Git. QR individual no permite modificaciones. Uploads raster decodificados/re-encodeados, límites y propiedad del tenant. La descarga remota para PNG usa public_image con controles SSRF; no se promete hosting público de las imágenes subidas.
 
 APP_ENV distingue desarrollo, tests y producción. Desarrollo usa Google real sin alternar modos; las fixtures test conservan compatibilidad DEMO/REAL y LAN histórica. El CLI normal rechaza ese LAN DEMO. Recursos subidos usan el origen público HTTPS de la aplicación o assets; ese dominio debe estar realmente desplegado. No se añaden proveedores ni se publica un servidor automáticamente.
 
 ## Conservación y limpieza
 
-Base piloto, credenciales, `.env`, gráficos y recursos Google históricos no se eliminan durante consolidación. Las retiradas de vistas/servicios del piloto y studio preceden al baseline protegido b6de9ac; no se atribuyen a etapas 0–2. El adaptador histórico de Wallet se conserva probado como biblioteca, no como otro producto. Se retira únicamente el despacho por hilos de campañas y se extraen las migraciones del constructor operativo. No se implementa limpieza/retención de jobs o mensajes todavía. Documentación histórica en `docs/history/` no describe el funcionamiento vigente.
+Base piloto, credenciales, `.env`, gráficos y recursos Google históricos no se eliminan durante consolidación. Las retiradas de vistas/servicios del piloto y studio preceden al baseline protegido b6de9ac; no se atribuyen a etapas 0–2. El adaptador histórico de Wallet se conserva probado como biblioteca, no como otro producto. Se retira únicamente el despacho por hilos de campañas y se extraen las migraciones del constructor operativo. La limpieza v6 solo caduca entregas de avisos vencidos sin reenviarlas; no hay retención destructiva general de jobs, mensajes o historial. Documentación histórica en `docs/history/` no describe el funcionamiento vigente.

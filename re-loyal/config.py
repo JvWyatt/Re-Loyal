@@ -41,6 +41,10 @@ class Config:
         self.secret = env.get('SECRET_KEY') or (secrets.token_hex(32) if self.environment == 'test' else '')
         self.public_base = env.get('PUBLIC_BASE_URL', '').strip().rstrip('/')
         self.asset_base = env.get('PUBLIC_ASSET_BASE_URL', '').strip().rstrip('/')
+        self.push_enabled = env.get('PWA_PUSH_ENABLED', '0') == '1'
+        vapid = Path(env.get('PWA_VAPID_PRIVATE_KEY_FILE') or BASE_DIR / 'instance' / 'vapid-private.pem')
+        self.vapid_file = vapid if vapid.is_absolute() else BASE_DIR / vapid
+        self.vapid_subject = env.get('PWA_VAPID_SUBJECT', '').strip()
         database = Path(env.get('PLATFORM_DATABASE') or BASE_DIR / 'instance' / 'platform.sqlite3')
         self.database = database if database.is_absolute() else BASE_DIR / database
         self.secret_file = self.database.parent / 'session.key'

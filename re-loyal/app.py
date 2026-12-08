@@ -57,6 +57,7 @@ def main(argv=None):
     mode.add_argument('--sync-wallet', action='store_true', help='Adopta hasta 25 pendientes históricos en la cola; no llama a Google. Se procesan en el siguiente arranque.')
     mode.add_argument('--check-config', action='store_true', help='Valida configuración y muestra versión sin arrancar ni llamar a Google.')
     mode.add_argument('--migrate', action='store_true', help='Migra SQLite con backup previo, sin arrancar servicios ni llamar a Google.')
+    mode.add_argument('--init-push', action='store_true', help='Genera la clave VAPID local para avisos PWA; no arranca servicios ni llama a Google.')
     mode.add_argument('--worker', action='store_true', help='Worker foreground sobre base ya migrada; para supervisor WSGI, no otro servidor web.')
     parser.add_argument('--lan-ip', help='IPv4 privada de la computadora si la detección elige otra interfaz.')
     parser.add_argument('--port', type=int, help='Puerto temporal; no modifica .env.')
@@ -94,6 +95,13 @@ def main(argv=None):
             with ProcessLock(settings.database), ProcessLock(settings.database, 'worker'):
                 backups = migrate(settings.database)
             print(f'Base migrada a v{CURRENT_VERSION}. Copias previas: {len(backups)}. No se llamó a Google.')
+            return 0
+        if args.init_push:
+            from services.push import ensure_vapid, readiness
+            ensure_vapid(settings.vapid_file)
+            status = readiness(settings)
+            print('Clave VAPID local lista.' if status['ready'] else
+                  'Clave VAPID generada. ' + status['reason'])
             return 0
         settings.validate_runtime()
         if settings.mode == 'real':

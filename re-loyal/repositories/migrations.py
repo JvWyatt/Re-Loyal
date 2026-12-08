@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from repositories.schema import SCHEMA, CAMPAIGNS
 
-CURRENT_VERSION = 5
+CURRENT_VERSION = 6
 
 JOBS = '''
 CREATE TABLE wallet_jobs (
@@ -66,6 +66,70 @@ def _upgrade(db, target):
         statements(db, JOBS)
     elif target == 5:
         db.execute("ALTER TABLE wallet_campaigns ADD COLUMN message_type TEXT NOT NULL DEFAULT 'TEXT_AND_NOTIFY' CHECK(message_type IN ('TEXT','TEXT_AND_NOTIFY'))")
+    elif target == 6:
+        statements(db, '''
+        CREATE TABLE loyalty_terms(id TEXT PRIMARY KEY,business_id TEXT NOT NULL REFERENCES businesses(id),
+          body TEXT NOT NULL,created_at TEXT NOT NULL,source TEXT NOT NULL);
+        ALTER TABLE programs ADD COLUMN terms_id TEXT REFERENCES loyalty_terms(id);
+        ALTER TABLE cards ADD COLUMN terms_id TEXT REFERENCES loyalty_terms(id);
+        ALTER TABLE cards ADD COLUMN email TEXT;
+        ALTER TABLE cards ADD COLUMN credit INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE earned_rewards(id TEXT PRIMARY KEY,business_id TEXT NOT NULL,card_id TEXT NOT NULL,
+          cycle INTEGER NOT NULL,terms TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending','redeemed','expired')),earned_at TEXT,redeemed_at TEXT,source TEXT NOT NULL,
+          FOREIGN KEY(business_id,card_id) REFERENCES cards(business_id,id),UNIQUE(card_id,cycle));
+        CREATE TABLE card_archive(id TEXT PRIMARY KEY,business_id TEXT NOT NULL,card_id TEXT NOT NULL,
+          cycle INTEGER NOT NULL,stamps INTEGER NOT NULL,terms TEXT NOT NULL,reason TEXT NOT NULL,
+          actor_id TEXT,created_at TEXT NOT NULL,operation_id TEXT,
+          FOREIGN KEY(business_id,card_id) REFERENCES cards(business_id,id),UNIQUE(card_id,cycle));
+        CREATE TABLE customer_audit(id TEXT PRIMARY KEY,business_id TEXT NOT NULL,card_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL,kind TEXT NOT NULL,detail TEXT NOT NULL,created_at TEXT NOT NULL,
+          FOREIGN KEY(business_id,card_id) REFERENCES cards(business_id,id));
+        CREATE TABLE loyalty_transitions(id TEXT PRIMARY KEY,business_id TEXT NOT NULL REFERENCES businesses(id),
+          actor_id TEXT,policy TEXT NOT NULL,reason TEXT NOT NULL,affected INTEGER NOT NULL,created_at TEXT NOT NULL);
+        CREATE TABLE loyalty_promotions(id TEXT PRIMARY KEY,business_id TEXT NOT NULL REFERENCES businesses(id),
+          name TEXT NOT NULL,body TEXT NOT NULL,start_at TEXT NOT NULL,end_at TEXT NOT NULL,timezone TEXT NOT NULL,
+          recurrence TEXT NOT NULL CHECK(recurrence IN ('none','monthly')),policy TEXT NOT NULL
+          CHECK(policy IN ('finish','carry','reset')),state TEXT NOT NULL DEFAULT 'scheduled',
+          period INTEGER NOT NULL DEFAULT -1,base_body TEXT,actor_id TEXT NOT NULL,created_at TEXT NOT NULL);
+        ALTER TABLE programs ADD COLUMN promotion_id TEXT;
+        ALTER TABLE wallet_campaigns ADD COLUMN expires_at TEXT;
+        CREATE TABLE push_subscriptions(id TEXT PRIMARY KEY,business_id TEXT NOT NULL,card_id TEXT NOT NULL,
+          endpoint_hash TEXT NOT NULL,subscription TEXT NOT NULL,created_at TEXT NOT NULL,
+          FOREIGN KEY(business_id,card_id) REFERENCES cards(business_id,id),UNIQUE(card_id,endpoint_hash));
+        CREATE TABLE push_campaigns(id TEXT PRIMARY KEY,business_id TEXT NOT NULL REFERENCES businesses(id),
+          actor_id TEXT NOT NULL,header TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,confirmed_at TEXT);
+        CREATE TABLE push_recipients(id TEXT PRIMARY KEY,campaign_id TEXT NOT NULL REFERENCES push_campaigns(id),
+          business_id TEXT NOT NULL,card_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft',error TEXT,
+          FOREIGN KEY(business_id,card_id) REFERENCES cards(business_id,id),UNIQUE(campaign_id,card_id));
+        CREATE TABLE push_deliveries(id TEXT PRIMARY KEY,recipient_id TEXT NOT NULL REFERENCES push_recipients(id),
+          subscription_id TEXT NOT NULL REFERENCES push_subscriptions(id),status TEXT NOT NULL DEFAULT 'queued',
+          UNIQUE(recipient_id,subscription_id));
+        ''')
+        # Snapshot de la situación actual, no reconstrucción ficticia de condiciones antiguas.
+        import json
+        from datetime import datetime, timezone
+        stamp = datetime.now(timezone.utc).isoformat()
+        for bid, published in db.execute('SELECT business_id,published FROM programs WHERE published IS NOT NULL').fetchall():
+            terms = json.loads(published)
+            tid = uuid4().hex
+            db.execute('INSERT INTO loyalty_terms VALUES(?,?,?,?,?)',(tid,bid,json.dumps(terms),stamp,'legacy_snapshot'))
+            db.execute('UPDATE programs SET terms_id=? WHERE business_id=?',(tid,bid))
+            db.execute('UPDATE cards SET terms_id=? WHERE business_id=?',(tid,bid))
+            for cid,cycle,goal,redeemed in db.execute('SELECT id,cycle,goal,redeemed FROM cards WHERE business_id=? AND stamps>=goal',(bid,)).fetchall():
+                snapshot = dict(terms,goal=goal)
+                db.execute('''INSERT INTO earned_rewards(id,business_id,card_id,cycle,terms,status,earned_at,redeemed_at,source)
+                    VALUES(?,?,?,?,?,?,?,?,?)''',
+                    (uuid4().hex,bid,cid,cycle,json.dumps(snapshot),'redeemed' if redeemed else 'pending',None,None,'legacy_snapshot'))
+        # Ampliar tipos sin perder IDs, estados o leases de trabajos ya registrados.
+        db.execute('ALTER TABLE wallet_jobs RENAME TO wallet_jobs_old')
+        script = JOBS.split('CREATE TABLE worker_heartbeats')[0]
+        script = script.replace("'revoke','message'","'revoke','message','push','cleanup'")
+        db.execute('DROP INDEX wallet_jobs_ready');db.execute('DROP INDEX wallet_jobs_card')
+        statements(db,script)
+        db.execute('INSERT INTO wallet_jobs SELECT * FROM wallet_jobs_old')
+        db.execute('DROP TABLE wallet_jobs_old')
 
 
 def migrate(path, *, failpoint=None):

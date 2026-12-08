@@ -50,7 +50,7 @@ def test_image_upload_crop_ownership_and_no_manual_urls(platform):
     assert response.status_code==200
     uri=response.get_json()['url']
     public=app.test_client().get(uri)
-    assert Image.open(io.BytesIO(public.data)).size==(1032,336)
+    assert Image.open(io.BytesIO(public.data)).size==(1032,812)
     program=store.program(bid);store.save_program(bid,{**program,'hero':uri})
     other=store.create_business('Otro','otro','otro@example.test','Other-Account-2026!')
     with pytest.raises(PlatformError,match='no pertenece'):
@@ -164,11 +164,11 @@ def test_v4_to_v5_keeps_old_campaign_semantics_and_data(tmp_path):
     path=tmp_path/'old.sqlite3';legacy(path,4)
     with sqlite3.connect(path) as db:
         db.execute("INSERT INTO wallet_campaigns VALUES('campaign','b','u','Título','Contenido','old',NULL)")
-        before=db.execute('SELECT * FROM cards').fetchall()
+        before=db.execute('SELECT id,name,phone,stamps,goal,object_id,cycle FROM cards').fetchall()
     backups=migrate(path)
-    assert len(backups)==1 and 'pre-v5' in backups[0].name
+    assert [b.name.split('.pre-')[1].split('.sqlite3')[0] for b in backups]==['v5','v6']
     with sqlite3.connect(path) as db:
-        assert db.execute('SELECT * FROM cards').fetchall()==before
+        assert db.execute('SELECT id,name,phone,stamps,goal,object_id,cycle FROM cards').fetchall()==before
         assert db.execute('SELECT message_type FROM wallet_campaigns').fetchone()[0]=='TEXT_AND_NOTIFY'
         assert db.execute('SELECT COUNT(*) FROM wallet_jobs').fetchone()[0]==0
 

@@ -61,6 +61,9 @@ No se necesita copiar, renombrar ni regenerar un JSON de servicio válido. Confi
 | `PLATFORM_DATABASE` | Base activa. Por defecto `instance/platform.sqlite3`, relativa a `re-loyal/`. |
 | `PUBLIC_BASE_URL` | Origen público de enlaces. También afecta a hosts confiables y cookie HTTPS. |
 | `PUBLIC_ASSET_BASE_URL` | Origen HTTPS opcional para `/media` y `/art`; si falta se usa PUBLIC_BASE_URL HTTPS. La aplicación sirve los archivos subidos y compone URLs, pero el dominio debe estar desplegado y accesible de verdad. El comercio no introduce URLs de imágenes. |
+| `PWA_PUSH_ENABLED` | `0` por defecto. Con `1` habilita Web Push de la PWA; la activación del cliente solo se ofrece en producción y requiere HTTPS y VAPID. |
+| `PWA_VAPID_SUBJECT` | Contacto del operador, normalmente `mailto:...`; necesario para habilitar avisos PWA. |
+| `PWA_VAPID_PRIVATE_KEY_FILE` | Clave VAPID privada; por defecto `instance/vapid-private.pem`. Se prepara con `--init-push` y nunca debe publicarse ni confirmarse en Git. |
 | `PORT` | Puerto local, 5000 por defecto. |
 | `LOYALTY_TEST_TOOLS` | Herramientas explícitas de movimientos de prueba. No usar con clientes reales. |
 | `GOOGLE_WALLET_STAMP_*_URL` | Compatibilidad histórica; no son controles del editor activo. |
@@ -69,7 +72,7 @@ No debes alternar modos internos: configura una vez emisor, credencial y recurso
 
 ### Base de datos y cuentas
 
-Esquema vigente: **v5**. v4 incorpora trabajos; v5 distingue mensajes silenciosos y con aviso sin transformar el ledger ni adoptar históricos. La fábrica Flask/WSGI no migra bases operativas. El comando oficial de desarrollo migra bajo lock **antes de iniciar web/worker**, con backup SQLite consistente y verificado antes de cada cambio de versión. Una migración fallida revierte su versión; las versiones previas ya completadas permanecen. Los backups `*.pre-vN.sqlite3` se guardan junto a la DB; nunca se sobrescriben.
+Esquema vigente: **v6**. v4 incorpora trabajos y v5 distingue mensajes silenciosos y con aviso. v6 añade condiciones inmutables, promociones y transiciones, recompensas ganadas, archivo/auditoría de clientes, correo opcional y Web Push. La migración conserva IDs, saldos, movimientos y jobs históricos sin adoptarlos; crea snapshots `legacy_snapshot` para continuar los ciclos existentes, sin presentarlos como condiciones históricas verificadas ni reiniciar su progreso. La fábrica Flask/WSGI no migra bases operativas. El comando oficial de desarrollo migra bajo lock **antes de iniciar web/worker**, con backup SQLite consistente y verificado antes de cada cambio de versión. Una migración fallida revierte su versión; las versiones previas ya completadas permanecen. Los backups `*.pre-vN.sqlite3` se guardan junto a la DB; nunca se sobrescriben. **La implementación y sus pruebas no migraron la base operativa del usuario.**
 
 Antes del primer arranque actualizado, **detén tú mismo el servidor anterior desde su terminal**, especialmente si es anterior al mecanismo de locks. No ejecutes migraciones mientras otra instalación usa la DB. Si prefieres separar el mantenimiento: `python app.py --migrate` migra sin red y sin iniciar servicios. Conserva además un backup privado de configuración, DB y uploads; un backup de DB no respalda imágenes.
 
@@ -114,6 +117,12 @@ python app.py --check-wallet
 Diagnóstico remoto de solo lectura: carga credenciales, OAuth y consulta de clases; no prueba apariencia ni recepción de push.
 
 ```bash
+python app.py --init-push
+```
+
+Prepara la clave VAPID privada para Web Push sin iniciar servicios ni llamar a Google. No habilita avisos por sí sola: hacen falta `PWA_PUSH_ENABLED=1`, HTTPS, `PWA_VAPID_SUBJECT`, suscripción voluntaria del cliente y un despliegue accesible. La clave existente se conserva.
+
+```bash
 python app.py --sync-wallet
 ```
 
@@ -141,15 +150,16 @@ La prueba `integration` existente es histórica: llama a `GoogleWallet.prepare()
 
 `python app.py` usa Werkzeug de desarrollo y rechaza `APP_ENV=production`. **No se debe publicar directamente como despliegue comercial.** Se conserva la fábrica WSGI `app:create_app()`; el futuro despliegue debe ejecutar migraciones antes de servir y supervisar además `python app.py --worker` (foreground, DB ya migrada, singleton). No lances este worker adicional junto al arranque oficial de desarrollo. Producción exige SECRET_KEY explícita, PUBLIC_BASE_URL HTTPS y herramientas de pruebas desactivadas.
 
-Continúan pendientes el despliegue WSGI/TLS y dominio público, bootstrap seguro de administrador, pruebas de carga, monitorización y validación en dispositivo. No se incorporan nuevos proveedores.
+Continúan pendientes el despliegue WSGI/TLS y dominio público, bootstrap seguro de administrador, pruebas de carga, monitorización y validación en dispositivo del arte Wallet y de Web Push. No se incorporan proveedores de correo, SMS, RCS o WhatsApp ni emisión Apple Wallet.
 
 ## Interfaz, Wallet y PWA
 
 - Navegación inferior por iconos en móvil y lateral con etiquetas en escritorio: Inicio, Clientes, Sellos, Programa y Compartir. El logo del negocio abre el perfil; conexión e instalación quedan allí. Inicio muestra un pulso agregado, sin repetir clientes, editor ni menú.
-- Editor por secciones: logo, hero e imagen de recompensa por archivo/arrastre, fondo, orden de filas y detalles. La vista previa se genera desde el mismo mapper que Google; no ofrece posicionamiento HTML libre ni URLs manuales.
-- Restantes y premios disponibles usan campos nativos; sellos, historial, IDs y QR no cambian. Las actualizaciones normales son silenciosas.
+- Editor compacto por pestañas: logo, hero e imagen de recompensa por archivo/arrastre, muestras de color, orden de filas y campos propios opcionales. La vista previa usa el mismo mapper que Google; recompensa, estado y restantes son los módulos esenciales predeterminados.
+- Promociones temporales/mensuales y cambios de condiciones con impacto revisado. Los ciclos en curso conservan sus reglas por defecto; traslados y reinicios son explícitos/auditados y las recompensas ganadas quedan protegidas. Cada cliente tiene ficha, historial y correo opcional.
+- Restantes y premios disponibles usan campos nativos; sellos, historial, IDs y QR no cambian. Con HTTPS, el objeto Wallet recibe sellos gráficos generados en `heroImage` (1032×812, sin PII); esa región se comparte con el hero promocional. Las actualizaciones normales son silenciosas.
 - Mensajes TEXT o TEXT_AND_NOTIFY: un mensaje propio vigente en el pase, mensajes ajenos intactos, historial administrativo paginado en `/business/messages`. Solo pase guardado determina elegibilidad. Un aviso solicitado no prueba recepción.
-- PWA con manifest/iconos y modo standalone. Service worker solo en producción; en desarrollo se eliminan únicamente registros/cachés propios. Nunca se cachean tarjetas privadas ni se guardan movimientos offline. Instalación depende de HTTPS/localhost y del navegador; iPhone usa Compartir → Añadir a pantalla de inicio.
+- PWA con manifest/iconos y modo standalone. Service worker solo en producción; en desarrollo se eliminan únicamente registros/cachés propios. Nunca se cachean tarjetas privadas ni se guardan movimientos offline. Instalación depende de HTTPS/localhost y del navegador; iPhone usa Compartir → Añadir a pantalla de inicio. Web Push es opt-in y separado de Wallet; requiere VAPID/HTTPS y no garantiza recepción física.
 
 No se despliega un dominio ni se abre un túnel automáticamente. Si Google no puede acceder al HTTPS configurado, las imágenes locales funcionan en la web pero Wallet continúa pendiente. [Capturas, pruebas y comprobación personal](re-loyal/docs/redisenio-producto.md).
 
@@ -158,7 +168,7 @@ No se despliega un dominio ni se abre un túnel automáticamente. Si Google no p
 - [Diagnóstico integral, inventario y plan de consolidación](re-loyal/docs/auditoria-consolidacion.md).
 - [Resultados y comprobación personal de etapas 0–2](re-loyal/docs/consolidacion-etapas-0-2.md).
 - [Rediseño visual, editor, mensajes e instalación PWA](re-loyal/docs/redisenio-producto.md).
-- [Propuesta pendiente: promociones renovables, editor compacto y notificaciones](re-loyal/docs/propuestas/2026-12-08-programas-editor-notificaciones.md). Es análisis, no funcionalidad ya implementada.
+- [Promociones renovables, editor compacto y notificaciones](re-loyal/docs/propuestas/2026-12-08-programas-editor-notificaciones.md): propuesta aprobada, diagnóstico histórico y cierre del alcance implementado.
 - [Decisiones arquitectónicas](re-loyal/docs/adr/).
 - [Referencia Wallet proporcionada](documentacion/Google-Wallet.md).
 - [Referencia de diseño web proporcionada](documentacion/Diseno-Web.md).

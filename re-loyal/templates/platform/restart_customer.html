@@ -1,0 +1,14 @@
+{% extends 'platform/base.html' %}{% block content %}
+<div class="heading"><h1>Reiniciar ciclo</h1><a class="button secondary" href="{{ url_for('business.customer_detail', cid=card.id) }}">Volver</a></div>
+<section class="panel narrow">
+  <p>Vas a reiniciar la tarjeta de <strong>{{ card.name }}</strong> ({{ card.stamps }} de {{ card.goal }} sellos, ciclo {{ card.cycle }}).</p>
+  <p class="warning">El avance actual se archiva. Si había una recompensa ganada, el derecho queda protegido; no se borra.</p>
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="operation_key" value="{{ operation_key }}">
+    <label>Motivo<input name="reason" required maxlength="200" value="Reinicio solicitado por el negocio"></label>
+    <label class="check"><input type="checkbox" name="confirm" value="{{ card.id }}" required> Confirmo el reinicio de este cliente.</label>
+    <button>Reiniciar tarjeta</button>
+  </form>
+</section>
+{% endblock %}

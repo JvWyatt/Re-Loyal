@@ -13,6 +13,8 @@ from urllib.request import urlopen
 
 import pytest
 
+from repositories.migrations import CURRENT_VERSION
+
 
 def wait_output(process, path, phrase, timeout=15):
     # El fichero evita bloqueos por pipes llenos y conserva el diagnóstico aislado.
@@ -58,7 +60,7 @@ def test_official_startup_duplicate_shutdown_and_worker_failure(tmp_path, real_c
                 with urlopen(f'http://127.0.0.1:{port}/healthz', timeout=3) as response:
                     health = json.load(response)
                     assert response.headers['X-RELOYAL-Build'] == health['build']
-                assert health['schema'] == 5 and health['jobs'] == {}
+                assert health['schema'] == CURRENT_VERSION and health['jobs'] == {}
                 duplicate = subprocess.run([sys.executable,'-B','app.py'], cwd=root, env=env,
                                            capture_output=True, text=True, timeout=15)
                 assert duplicate.returncode == 1 and 'Ya hay un proceso' in duplicate.stdout

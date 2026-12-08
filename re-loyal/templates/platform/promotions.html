@@ -1,0 +1,24 @@
+{% extends 'platform/base.html' %}{% block content %}
+<div class="heading"><h1>Promociones</h1><a class="button secondary" href="{{ url_for('business.program') }}">Editor del programa</a></div>
+<div class="detail-grid">
+  <section class="panel">
+    <h2>Programar promoción</h2>
+    <p class="hint">La promoción cambia meta, recompensa y condiciones durante un período. Al terminar, se restauran las condiciones base.</p>
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Nombre<input name="name" required maxlength="80" placeholder="Navidad"></label>
+      <div class="field-pair"><label>Sellos necesarios<input type="number" name="goal" min="1" max="30" value="{{ published.goal if published else 7 }}" required></label><label>Zona horaria<input name="timezone" value="America/Argentina/Buenos_Aires" required maxlength="60"></label></div>
+      <label>Recompensa<input name="reward" required maxlength="200" value="{{ published.reward if published else '' }}"></label>
+      <label>Condiciones<textarea name="conditions" required maxlength="1000">{{ published.conditions if published else '' }}</textarea></label>
+      <div class="field-pair"><label>Inicio<input type="datetime-local" name="start_at" required></label><label>Fin<input type="datetime-local" name="end_at" required></label></div>
+      <label>Repetición<select name="recurrence"><option value="none">Una sola vez</option><option value="monthly">Cada mes</option></select></label>
+      <label>Al cambiar con tarjetas en curso<select name="policy"><option value="finish">Terminar el ciclo con las condiciones originales</option><option value="carry">Trasladar el avance al ciclo nuevo</option><option value="reset">Reiniciar el ciclo</option></select></label>
+      <button>Programar promoción</button>
+    </form>
+  </section>
+  <section class="panel">
+    <div class="heading"><h2>Calendario</h2><span class="badge">{{ promotions|length }}</span></div>
+    {% for promotion in promotions %}<div class="list-row"><span><strong>{{ promotion.name }}</strong><small>{{ promotion.start_at[:16] }} → {{ promotion.end_at[:16] }} · {{ 'mensual' if promotion.recurrence=='monthly' else 'única' }} · {{ promotion.state }}</small></span>{% if promotion.state in ('scheduled','active') %}<form method="post" action="{{ url_for('business.finish_promotion', pid=promotion.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="quiet">Finalizar</button></form>{% endif %}</div>{% else %}<p class="hint">Todavía no hay promociones programadas.</p>{% endfor %}
+  </section>
+</div>
+{% endblock %}

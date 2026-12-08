@@ -201,11 +201,16 @@ def test_publish_draft_preserves_balance_and_goal(platform):
     store.publish(bid)
     assert store.program(bid, True)['reward'] == p['reward']
     assert store.card(bid, cid)['stamps'] == 1
+    original_terms = store.card(bid, cid)['terms_id']
     p['goal'] = 8
     store.save_program(bid, p)
-    with pytest.raises(PlatformError, match='meta'):
-        store.publish(bid)
-    assert store.program(bid, True)['goal'] == 7
+    store.publish(bid)
+    # El programa nuevo rige para ciclos vacíos; el ciclo en curso conserva su meta y condiciones.
+    assert store.program(bid, True)['goal'] == 8
+    card = store.card(bid, cid)
+    assert card['goal'] == 7 and card['stamps'] == 1 and card['terms_id'] == original_terms
+    with store.repo.read() as db:
+        assert db.execute("SELECT body FROM loyalty_terms WHERE id=?", (card['terms_id'],)).fetchone()[0]
 
 
 def test_customer_edit_and_opt_out(platform):
@@ -272,7 +277,7 @@ def test_wallet_art_no_personal_data(platform):
     store.publish(bid)
     image = app.test_client().get(f'/art/{bid}/1/3.png')
     assert image.status_code == 200 and image.mimetype == 'image/png'
-    assert Image.open(io.BytesIO(image.data)).size == (1032,336)
+    assert Image.open(io.BytesIO(image.data)).size == (1032,812)
     assert app.test_client().get(f'/art/{bid}/1/99.png').status_code == 404
 
 
@@ -379,12 +384,13 @@ def test_consent_audit_and_atomic_events(platform):
     _,store,bid=platform;store.publish(bid);cid,_=enroll(store,bid)
     with store.repo.transaction() as db:
         rows=db.execute('SELECT kind,accepted FROM consents WHERE business_id=? AND card_id=?',(bid,cid)).fetchall()
-        assert {(r['kind'],r['accepted']) for r in rows}=={('terms',1),('whatsapp',0),('wallet',0)}
+        assert {(r['kind'],r['accepted']) for r in rows}=={('terms',1),('whatsapp',0),('wallet',0),('email',0)}
         assert db.execute('SELECT COUNT(*) FROM message_templates WHERE business_id=?',(bid,)).fetchone()[0]>=4
-    store.update_customer(bid,cid,{'name':'Alex','phone':'541112345678','marketing':'yes'})
+    store.update_customer(bid,cid,{'name':'Alexandra','phone':'541112345678','marketing':'yes'})
     store.update_customer(bid,cid,{'name':'Alex','phone':'541112345678'})
     with store.repo.transaction() as db:
-        assert db.execute('SELECT COUNT(*) FROM consents WHERE business_id=? AND card_id=?',(bid,cid)).fetchone()[0]==5
+        assert db.execute('SELECT COUNT(*) FROM consents WHERE business_id=? AND card_id=?',(bid,cid)).fetchone()[0]==6
+        assert db.execute('SELECT COUNT(*) FROM customer_audit WHERE business_id=? AND card_id=?',(bid,cid)).fetchone()[0]==2
 
 
 def test_password_reset_invalidates_existing_session(platform):

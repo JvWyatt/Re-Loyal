@@ -211,23 +211,21 @@ def test_public_image_rejects_private_dns_before_connect(monkeypatch):
     assert public_image('https://example.test/logo.png') is None
 
 
-def test_v2_migration_creates_backup_without_changing_accounts_or_cards(platform):
-    from repositories.platform import PlatformRepository
-    _,store,bid=platform;store.publish(bid);cid,_=enroll(store,bid)
-    before=store.card(bid,cid)
-    with store.repo.transaction() as db:
-        db.execute('DROP TABLE wallet_revocations')
-        db.execute('DROP TABLE wallet_jobs')
-        db.execute('DROP TABLE worker_heartbeats')
-        db.execute('ALTER TABLE wallet_campaigns DROP COLUMN message_type')
-        db.execute('ALTER TABLE cycle_resets DROP COLUMN test')
-        db.execute('PRAGMA user_version=2')
-    PlatformRepository(store.repo.path)
-    assert store.card(bid,cid)==before
-    backup=store.repo.path.with_name(store.repo.path.stem+'.pre-v3.sqlite3')
-    with sqlite3.connect(backup) as db:
+def test_v2_migration_creates_backup_without_changing_accounts_or_cards(tmp_path):
+    from repositories.migrations import migrate
+    from tests.test_durable import legacy
+    path=tmp_path/'v2.sqlite3';legacy(path,2)
+    with sqlite3.connect(path) as db:
+        before=db.execute('SELECT id,name,phone,stamps,goal,object_id,cycle FROM cards').fetchall()
+        accounts=db.execute('SELECT * FROM users').fetchall()
+    backups=migrate(path)
+    assert backups and 'pre-v3' in backups[0].name
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT id,name,phone,stamps,goal,object_id,cycle FROM cards').fetchall()==before
+        assert db.execute('SELECT * FROM users').fetchall()==accounts
+    with sqlite3.connect(backups[0]) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0]==2
-        assert db.execute('SELECT id FROM cards').fetchone()[0]==cid
+        assert db.execute('SELECT id FROM cards').fetchone()[0]=='c'
 
 
 def test_external_return_cookie_policy_keeps_post_csrf(platform):

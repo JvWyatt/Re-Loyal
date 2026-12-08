@@ -42,35 +42,30 @@ def local_image(uri, assets, uploads):
 
 def render_progress_art(program, balance, assets, uploads, card=None):
     goal = program['goal']
-    width, height = 1032, (650 if card else 336)
+    # Formato recomendado por Google Wallet para la imagen principal (hero).
+    width, height = 1032, 812
     image = Image.new('RGB', (width, height), program['primary'])
     draw = ImageDraw.Draw(image)
     ink = program['secondary']
-    draw.text((40, 24), program['name'][:38], fill=ink, font=font(32))
+    draw.text((40, 34), program['name'][:38], fill=ink, font=font(34))
     # Dos filas para metas grandes; Wallet conserva el marco y escala el banner.
     cols = min(goal, 10)
     rows = (goal + cols - 1) // cols
-    cell = min(100, 900 // cols, 180 // rows)
+    cell = min(150, 940 // cols, 250 // rows)
     for i in range(goal):
-        x, y = 40 + (i % cols) * (cell + 6), 85 + (i // cols) * (cell + 6)
+        x, y = 46 + (i % cols) * (cell + 8), 110 + (i // cols) * (cell + 8)
         key = 'final' if i == goal - 1 and i < balance else ('stamp' if i < balance else 'empty')
         stamp = local_image(program.get(key, ''), assets, uploads)
         if stamp:
             stamp.thumbnail((cell, cell))
             image.paste(stamp, (x, y), stamp)
         else:
-            draw.ellipse((x, y, x + cell - 6, y + cell - 6), outline=ink,
-                         fill=ink if i < balance else None, width=3)
-    draw.text((40, 280), f'{balance}/{goal} sellos', fill=ink, font=font(28))
+            draw.ellipse((x, y, x + cell - 8, y + cell - 8), outline=ink,
+                         fill=ink if i < balance else None, width=4)
+    draw.text((40, height - 74), f'{balance}/{goal} sellos', fill=ink, font=font(30))
     if card:
-        draw.text((40, 350), card['name'][:40], fill=ink, font=font(30))
-        draw.text((40, 405), program['reward'][:50], fill=ink, font=font(24))
-        draw.text((40, 455), 'Entregada' if card['redeemed'] else
-                  ('Recompensa conseguida' if balance >= goal else 'Sigue sumando sellos'), fill=ink, font=font(22))
-        import qrcode
-        qr = qrcode.make(card['id']).convert('RGB').resize((170, 170))
-        image.paste(qr, (820, 350))
-        draw.text((40, 570), card['id'], fill=ink, font=font(20))
+        draw.text((40, height - 190), card['name'][:40], fill=ink, font=font(28))
+        draw.text((40, height - 140), program['reward'][:50], fill=ink, font=font(24))
     output = io.BytesIO()
     image.save(output, 'PNG', optimize=True)
     return output.getvalue()

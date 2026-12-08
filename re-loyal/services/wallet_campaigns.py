@@ -257,3 +257,18 @@ class WalletCampaigns:
                 SUM(r.status='accepted') AS accepted FROM wallet_campaigns c
                 JOIN wallet_recipients r ON r.campaign_id=c.id
                 WHERE c.business_id=? GROUP BY c.id ORDER BY c.created_at DESC LIMIT ? OFFSET ?''', (bid,limit,offset))]
+
+    def expire(self, bid=None, at=None):
+        """Caducidad opcional: solo afecta destinatarios aún no intentados."""
+        from datetime import datetime, timezone
+        iso = (at or datetime.now(timezone.utc)).isoformat()
+        params = (iso, bid) if bid else (iso,)
+        clause = ' AND r.business_id=?' if bid else ''
+        with self.store.repo.transaction() as db:
+            rows = db.execute(f'''SELECT r.id FROM wallet_recipients r
+                JOIN wallet_campaigns c ON c.id=r.campaign_id AND c.business_id=r.business_id
+                WHERE r.status IN ('draft','queued') AND c.expires_at IS NOT NULL AND c.expires_at<=?{clause}''',
+                params).fetchall()
+            for row in rows:
+                db.execute("UPDATE wallet_recipients SET status='expired' WHERE id=?", (row['id'],))
+        return len(rows)

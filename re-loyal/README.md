@@ -26,13 +26,19 @@ No usar estas claves públicas para desplegar. El servidor Flask es para desarro
 ## Recorrido principal
 
 1. **Administrador → Locales:** crear/editar/activar cuentas. **Gestionar local** entra en su entorno sin compartir contraseña ni cambiar el rol del administrador. Cabecera y aviso identifican el local; **Volver a locales** sale del contexto. Los formularios están ligados al local para evitar guardar datos de una pestaña anterior en otro local.
-2. **Programa:** nombre, logo por archivo/arrastre, hero e imagen de recompensa opcionales, color de fondo, orden de filas, recompensa y meta. Sin URLs manuales. **Guardar y publicar** aplica el formulario actual. **Guardar borrador** no modifica pases. La vista previa comparte mapper REST; Google controla el renderizado final.
-3. **Información visible:** casillas para recompensa, estado, restantes, descripción y condiciones; hasta tres textos propios de detalles, en el orden de las filas. No se puede modificar el saldo, titular ni QR desde esos textos. Google decide el encuadre/posición final.
+2. **Programa:** pestañas compactas de diseño, recompensa y tarjeta; nombre, logo por archivo/arrastre, hero e imagen de recompensa opcionales, color con muestras, orden de filas, recompensa y meta. Sin URLs manuales. **Guardar y publicar** aplica el formulario actual. **Guardar borrador** no modifica pases. La vista previa comparte mapper REST; Google controla el renderizado final.
+3. **Información visible:** recompensa, estado y sellos restantes vienen activados por defecto; descripción, condiciones y hasta tres textos propios son opcionales. No se puede modificar el saldo, titular ni QR desde esos textos. Google decide el encuadre/posición final.
 4. **Compartir programa:** URL única, QR descargable y la misma URL para registro URI NDEF de NFC. No es Smart Tap.
-5. **Cliente → `/p/gol-dorado`:** nombre, teléfono y condiciones. Sin casilla adicional de permiso Wallet: tener el pase guardado habilita los mensajes del negocio en ese canal. Tarjeta/QR propios y código privado de recuperación. El duplicado muestra el motivo en el formulario y permite recuperar, sin crear otro registro.
+5. **Cliente → `/p/gol-dorado`:** nombre, teléfono, correo opcional y condiciones. Sin casilla adicional de permiso Wallet: tener el pase guardado habilita los mensajes del negocio en ese canal. Tarjeta/QR propios y código privado de recuperación. El duplicado muestra el motivo en el formulario y permite recuperar, sin crear otro registro.
 6. **Dar sellos:** buscar por código, cámara o foto del QR. Escanear identifica la tarjeta; **no otorga sellos sin confirmación del negocio**. Pertenencia al local, permisos, límite diario e idempotencia se validan en servidor.
-7. **Meta completa:** recompensa disponible; no se aceptan sellos que excedan la meta ni mientras esté pendiente de canje. Confirmar entrega la registra una vez. **Comenzar nuevo ciclo** pone el saldo en cero después del canje, conservando historial, titular, QR e ID de objeto Wallet. El máximo diario se aplica también entre ciclos.
-8. **Clientes:** comparaciones de sellos faltantes (Igual a, Mayor que, Menor que, Entre), recompensas pendientes y mensajes Google. La meta publicada aparece junto al filtro. La lista se convierte en fichas en móvil. Eliminar abre una confirmación explícita.
+7. **Meta completa:** recompensa disponible; no se aceptan sellos que excedan la meta ni mientras esté pendiente de canje. Confirmar entrega la registra una vez y el derecho ganado queda protegido aunque luego se edite el programa. **Comenzar nuevo ciclo** pone el saldo en cero después del canje, conservando historial, titular, QR e ID de objeto Wallet. El máximo diario se aplica también entre ciclos.
+8. **Clientes:** comparaciones de sellos faltantes (Igual a, Mayor que, Menor que, Entre), recompensas pendientes y mensajes Google. Cada cliente tiene ficha con datos, correo opcional, historial, recompensas ganadas, auditoría, reinicio revisado y eliminación. La meta publicada aparece junto al filtro. La lista se convierte en fichas en móvil.
+
+### Promociones y cambios de condiciones
+
+El botón de promociones permite programar una meta/recompensa temporal (una vez o mensual) y finalizarla. **Guardar y publicar** con tarjetas en curso exige revisar el impacto y elegir una transición explícita: terminar el ciclo con las condiciones originales (por defecto), trasladar el avance al ciclo nuevo o reiniciarlo. La meta no cambia silenciosamente para tarjetas emitidas.
+
+Cada cambio económico crea condiciones inmutables (`loyalty_terms`); los ciclos cerrados se archivan y las recompensas ganadas se guardan aparte (`earned_rewards`) para no desaparecer al editar el diseño o reiniciar. Los reinicios individuales y masivos requieren revisión, motivo y quedan auditados; nunca son un efecto secundario de guardar el editor. Las tarjetas sin avance adoptan las condiciones nuevas sin perder nada.
 
 ### Eliminar un cliente
 
@@ -75,11 +81,11 @@ No alternes GOOGLE_WALLET_MODE: desarrollo/producción usan REAL; test conserva 
 
 Se comprobó que Gol Dorado tenía un color distinto en borrador y publicado: `#BADA49` frente a `#183E37`. No era prueba de que Google ignorara la configuración. El nuevo botón guarda y publica el formulario en una operación. El API recibe y verifica **LoyaltyClass.hexBackgroundColor** y el logo; después actualiza los objetos existentes, sin cambiar IDs/QR/sellos. No se publicó automáticamente el borrador del local durante el desarrollo.
 
-Las antiguas imágenes de sellos y el contraste secundario no se presentan como controles nativos. El editor actual admite logo, hero y recompensa en sus regiones oficiales; un hero no es un fondo detrás de textos. Los archivos y versiones históricas no se eliminan. Restantes y premios se proyectan en campos nativos desde el ledger existente.
+Las antiguas imágenes de sellos y el contraste secundario no se presentan como controles nativos. El editor admite logo, hero promocional de clase y recompensa en sus regiones oficiales; un hero no es un fondo detrás de textos. Con `PUBLIC_BASE_URL` HTTPS, cada objeto recibe un `heroImage` de progreso generado en `/art/terms/<condiciones>/<saldo>.png`, de **1032 × 812**, sin PII y con condiciones inmutables. Ese arte individual y el hero promocional compiten por la misma región: no se promete mostrar ambos a la vez. Sin HTTPS público no se anuncia disponibilidad remota de la imagen. Los archivos históricos no se eliminan y los campos nativos conservan restantes y premios aunque la imagen no cargue.
 
 La clase propaga diseño general; los módulos individuales mantienen saldo/recompensa. Publicar sincroniza los pases existentes. Si hay un error externo, DB/web quedan correctas y el trabajo permanece pendiente, con reintento desde Ajustes o CLI. Google puede requerir aprobación de la clase y controla caché, disposición y propagación a dispositivos. **No hace falta volver a agregar el pase por cambiar color, logo o textos**, siempre que el mismo objeto siga válido.
 
-La meta queda bloqueada con tarjetas emitidas para no cambiar recompensas prometidas. Cambiar reglas no es lo mismo que cambiar diseño. Si se eliminan todas las tarjetas se puede cambiar la meta para las altas siguientes.
+Cambiar reglas no es lo mismo que cambiar diseño: meta, recompensa y condiciones económicas usan la revisión de impacto y las transiciones descritas arriba. Por defecto, un ciclo con avance conserva sus condiciones originales; trasladar o reiniciar exige una decisión explícita. Editar únicamente el diseño nunca reinicia el progreso ni altera los premios ya ganados.
 
 ### Estados y mensajes
 
@@ -97,6 +103,16 @@ Sin el límite anterior de 50 ni lotes manuales de 10: al confirmar, se registra
 
 Máximo 3 solicitudes de aviso/pase/24 h y cuotas adicionales Google. Los mensajes silenciosos no consumen nuestra cuota local de avisos. Se conserva un mensaje propio vigente, se retiran solo IDs acreditados de mensajes propios anteriores y se mantienen los ajenos (máximo API de diez). El historial local completo está paginado en Mensajes. «Aceptado por Google» no significa entregado/leído/push recibido; un resultado incierto se concilia por GET sin repetir POST.
 
+### Avisos de la app (PWA)
+
+Es un canal **separado de Google Wallet**: no usa `hasUsers` ni el permiso Wallet. El cliente lo activa opcionalmente desde **Mis datos** en producción; desarrollo y test no simulan push. Requiere HTTPS, una clave VAPID local y un service worker registrado.
+
+```bash
+python app.py --init-push   # genera instance/vapid-private.pem con permisos privados; no arranca servicios
+```
+
+Con `PWA_PUSH_ENABLED=1`, `PUBLIC_BASE_URL` HTTPS, `PWA_VAPID_SUBJECT` y la clave privada configurada en `PWA_VAPID_PRIVATE_KEY_FILE` (por defecto `instance/vapid-private.pem`), el negocio redacta, revisa y confirma un aviso; se encolan entregas persistentes por dispositivo y el worker reintenta sin duplicar. Los avisos vencidos se marcan como caducados sin reenviar ni borrar el historial. Un endpoint no perteneciente a un servicio push público conocido se rechaza. La suscripción local no prueba recepción física. No existe una API nativa de Google Wallet para push arbitrario: los avisos del pase siguen siendo mensajes/actualizaciones de campos.
+
 ### Apple Wallet
 
 No está implementada la emisión Apple y no hay botones ficticios. Necesita certificados/Pass Type ID, .pkpass firmado, servicio HTTPS de registros/actualizaciones y APNs. Apple permite backgroundColor/foregroundColor/labelColor y campos sujetos a su plantilla; no se ofrecen controles Apple que el producto no puede aplicar. La futura baja usaría voided y una actualización del pase, no retirada forzosa del teléfono. [Referencia de capacidades](docs/wallet-daily-design.md).
@@ -105,7 +121,7 @@ No está implementada la emisión Apple y no hay botones ficticios. Necesita cer
 
 PNG vertical limpio, logo centrado, nombre del local/tarjeta, titular, progreso esencial y QR grande inferior con margen blanco y módulos sin interpolar. Comparte fondo y contraste con la web. Es una **instantánea**: no cambia un archivo ya descargado; el QR permanente consulta la tarjeta vigente en el local. Logos HTTPS se obtienen con IP pública fijada y TLS verificado, límites de tamaño/píxeles y sin conexiones a red privada; si un recurso no está accesible se mantiene identificación textual.
 
-Teléfono + código privado recuperan la sesión; no hay SMS/OTP ficticio. Mis datos permite nombre y teléfono (cambio de teléfono exige código), además de la preferencia independiente para WhatsApp futuro. Wallet no requiere otra casilla de permiso en RE-LOYAL. Sin código no se concede acceso por conocer un número.
+Teléfono + código privado recuperan la sesión; no hay SMS/OTP ficticio. Mis datos permite nombre, teléfono (cambio protegido por código), correo opcional y la preferencia independiente para WhatsApp futuro. El correo no se usa para recuperación ni envíos. Wallet no requiere otra casilla de permiso en RE-LOYAL; Web Push PWA tiene una activación separada, visible solo cuando producción está configurada. Sin código no se concede acceso por conocer un número.
 
 ## Configuración y datos
 
@@ -123,9 +139,12 @@ Teléfono + código privado recuperan la sesión; no hay SMS/OTP ficticio. Mis d
 | `PLATFORM_DATABASE` | `instance/platform.sqlite3` por defecto |
 | `PUBLIC_BASE_URL` | Origen de enlaces públicos, opcional; LAN usa su IP explícita |
 | `PUBLIC_ASSET_BASE_URL` | Hosting HTTPS para logos subidos que Google deba descargar |
+| `PWA_PUSH_ENABLED` | 0 por defecto; 1 habilita Web Push con HTTPS y configuración VAPID válida |
+| `PWA_VAPID_SUBJECT` | Contacto del operador para Web Push, normalmente `mailto:...` |
+| `PWA_VAPID_PRIVATE_KEY_FILE` | Clave privada VAPID; `instance/vapid-private.pem` por defecto |
 | `LOYALTY_TEST_TOOLS` | 0 normalmente; preferir flag temporal --loyalty-tests |
 
-Las variables históricas `GOOGLE_WALLET_STAMP_*_URL` se conservan por compatibilidad, no son controles del editor nuevo. `.env`, credenciales, DB y uploads excluidos de Git. La DB piloto anterior `demo-mobile.sqlite3` se conserva intacta y separada. Esquema v5: migraciones explícitas por CLI con backup consistente antes de cada versión; las fábricas operativas no migran. No se añade ningún proveedor de comunicaciones.
+Las variables históricas `GOOGLE_WALLET_STAMP_*_URL` se conservan por compatibilidad, no son controles del editor nuevo. `.env`, credenciales, claves VAPID, DB y uploads están excluidos de Git. La DB piloto anterior `demo-mobile.sqlite3` se conserva intacta y separada. **Esquema v6:** `python app.py --migrate` aplica migraciones explícitas con backup consistente antes de cada versión; el arranque oficial también las aplica bajo lock y las fábricas operativas no migran. v6 conserva identidad, progreso, movimientos y jobs históricos sin adoptarlos; los snapshots heredados no se presentan como condiciones históricas verificadas. Las pruebas de esta etapa no migraron la DB operativa. No se añade ningún proveedor de correo, SMS, RCS o WhatsApp; Web Push usa directamente los servicios de los navegadores suscritos.
 
 ## Validar
 

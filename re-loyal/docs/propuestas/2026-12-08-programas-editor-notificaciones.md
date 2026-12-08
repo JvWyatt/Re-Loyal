@@ -1,9 +1,13 @@
 # Programas renovables, editor visual y comunicaciones
 
-Estado: **propuesta pendiente de aprobación**, no implementación.
+Estado: **propuesta aprobada; alcance inicial implementado**.
 Revisión: 8 de diciembre de 2026. Base: monolito Flask/Jinja/SQLite actual.
-Solo se revisan fuentes y documentación pública; no se consulta información de
-clientes, no se migra la DB ni se envían operaciones autenticadas a Google.
+
+> **Nota de cierre:** las secciones 1–9 conservan el diagnóstico y las alternativas
+> del momento de la propuesta. El alcance entregado y sus límites figuran en la
+> sección 10 y en los README; este análisis histórico no debe leerse como descripción
+> literal de cada comportamiento vigente. La implementación no migró la DB operativa
+> ni envió operaciones reales a Google o proveedores push.
 
 ## 1. Diagnóstico concreto
 
@@ -327,6 +331,40 @@ Android real para imagen, textos, permisos de aviso y resultados inciertos.
 
 No se ha aprobado ninguna respuesta por inferencia. Este documento no autoriza
 reinicios, limpieza masiva, cambios de saldos ni nuevas integraciones.
+
+## 10. Cierre del alcance inicial
+
+Implementado sobre la misma aplicación y sin cambiar membresía, credenciales, IDs,
+QR ni aislamiento por local:
+
+- Esquema v6 con condiciones inmutables, progreso por ciclo, `earned_rewards`,
+  archivo/auditoría, correo opcional, promociones y tablas de Web Push. La migración
+  conserva movimientos y jobs, no adopta históricos y marca los snapshots antiguos
+  como `legacy_snapshot`, sin atribuirles certeza que los datos no permiten reconstruir.
+- Publicación con política `finish` por defecto; `carry` y `reset` requieren impacto,
+  operador, motivo, fingerprint vigente e idempotencia. Los premios ganados conservan
+  sus términos aunque cambie la promoción o se reinicie un ciclo.
+- Promociones temporales/mensuales, finalización y restauración; reinicio individual
+  y masivo revisado. El calendario se procesa mediante el servicio/worker existente.
+- Editor compacto con pestañas progresivas, muestras de color, campos propios
+  dinámicos y contenido esencial por defecto. Ficha de cliente y correo opcional;
+  no se añadió proveedor de correo.
+- `heroImage` individual con sellos gráficos generados (1032×812) y URL por
+  condiciones/saldo, sin PII. Requiere un origen HTTPS realmente accesible; comparte
+  región con el hero promocional y no sustituye los contadores nativos.
+- Web Push PWA opcional, VAPID privado, endpoints confiables, campañas revisadas,
+  entregas persistentes y caducidad. Es independiente de Wallet y de `hasUsers`.
+  Los mensajes `TEXT_AND_NOTIFY` de Wallet conservan su comportamiento documentado.
+
+Validación local: **249 pruebas correctas, 1 integración real excluida**; comprobación
+Chromium de 42 vistas y de las interacciones del editor, sin desbordes, imágenes rotas
+ni excepciones JavaScript. Solo se usaron fixtures y transporte simulado. No se migró
+la base operativa, no se hicieron operaciones Wallet/push reales y `RL.png` permanece
+byte a byte idéntico.
+
+Siguen pendientes la disponibilidad HTTPS pública, la configuración autorizada de
+producción y la comprobación en dispositivos reales del arte Wallet y la recepción
+push. Aceptación por Google/navegador no equivale a visualización o recepción.
 
 ## Fuentes consultadas
 

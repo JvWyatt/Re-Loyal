@@ -1,0 +1,22 @@
+{% extends 'platform/base.html' %}{% block content %}
+<div class="heading"><h1>Revisar aviso</h1><a class="button secondary" href="{{ url_for('business.push_compose') }}">Volver</a></div>
+<section class="panel narrow">
+  <h2>{{ campaign.header }}</h2>
+  <p>{{ campaign.body }}</p>
+  <p class="hint">Caduca {{ campaign.expires_at[:16] }} UTC · {{ recipients }} destinatario(s).</p>
+  {% if not ready %}<p class="warning">La configuración push cambió. Revisa Ajustes antes de enviar.</p>{% endif %}
+  {% if campaign.confirmed_at %}
+    {% set labels={'draft':'borrador','queued':'en cola','sent':'enviados','failed':'fallidos','expired':'caducados'} %}
+    <p class="notice">Aviso confirmado. {% for status,count in summary.items() %}{{ count }} {{ labels.get(status,status) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+    <div class="actions"><button type="button" class="secondary" data-push-status-url="{{ url_for('business.push_status', campaign=campaign.id) }}">Comprobar estado</button></div>
+    <p class="hint" data-push-status role="status"></p>
+  {% else %}
+    <p class="hint">Revisa el texto. Se enviará una notificación a cada dispositivo suscrito. No se puede cancelar un aviso ya aceptado por el servicio push.</p>
+    <form method="post" action="{{ url_for('business.push_send', campaign=campaign.id) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check"><input type="checkbox" name="confirm" value="yes" required> Revisé el aviso y confirmo el envío.</label>
+      <button {{ 'disabled' if not ready }}>Enviar aviso</button>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

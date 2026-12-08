@@ -110,6 +110,20 @@ class WalletWorker:
             if status == 'unknown':
                 return ('uncertain', 'No se reenvía automáticamente.') if reconcile else ('queued', 'Comprobar mediante GET; no reenviar.')
             return ('done', None) if status == 'accepted' else ('failed', 'No enviado.')
+        if kind == 'push':
+            from services.push import PushCampaigns
+            result = PushCampaigns(self.store).deliver(bid, payload['delivery'])
+            if result in ('sent', 'gone', 'expired', 'cancelled'):
+                return 'done', None
+            if result == 'failed':
+                return 'failed', 'Aviso push no entregado.'
+            return 'queued', 'Aviso push pendiente.'
+        if kind == 'cleanup':
+            from services.push import PushCampaigns
+            from services.wallet_campaigns import WalletCampaigns
+            WalletCampaigns(self.store).expire(bid)
+            PushCampaigns(self.store).expire(bid)
+            return 'done', None
         return 'failed', 'Tipo de trabajo desconocido.'
 
     def run(self, stop, ready=None, parent_pid=None):
@@ -119,9 +133,17 @@ class WalletWorker:
                 ready.send_bytes(b'ready')
                 ready.close()
             try:
+                last_tick = 0
                 while not stop.is_set():
                     if parent_pid is not None and os.getppid() != parent_pid:
                         break
+                    tick = time.time()
+                    if tick - last_tick >= 30:
+                        last_tick = tick
+                        try:
+                            self.store.loyalty().tick()
+                        except PlatformError:
+                            pass
                     with self.store.repo.transaction() as db:
                         db.execute('INSERT OR REPLACE INTO worker_heartbeats VALUES(?,?,?,?)',
                                    (self.owner, os.getpid(), build, int(time.time())))

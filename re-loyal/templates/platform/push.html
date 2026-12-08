@@ -1,0 +1,26 @@
+{% extends 'platform/base.html' %}{% block content %}
+<div class="heading"><h1>Avisos de la app</h1><a class="button secondary" href="{{ url_for('business.message_history') }}">Historial Wallet</a></div>
+{% if not readiness.ready %}<section class="panel"><p class="warning">Los avisos de la app no están disponibles: {{ readiness.reason }}</p><p class="hint">Los avisos de esta app son independientes de Google Wallet. Requieren HTTPS público y una clave VAPID. Ejecuta <code>python app.py --init-push</code> en el servidor.</p></section>{% else %}
+<div class="detail-grid">
+  <section class="panel">
+    <h2>Redactar aviso</h2>
+    <p class="hint">Notificación del navegador o de la app instalada. No modifica el pase de Google Wallet ni gasta mensajes Wallet.</p>
+    <form method="post" action="{{ url_for('business.push_prepare') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Título<input name="header" required maxlength="80" placeholder="Novedad de tu programa"></label>
+      <label>Mensaje<textarea name="body" required maxlength="500" placeholder="Este viernes sumás doble sello."></textarea></label>
+      <label>Caducidad (UTC)<input type="datetime-local" name="expires_at" value="{{ default_expiry }}" required></label>
+      {% if recipients %}<p class="hint">Destinatarios con avisos activados: {{ recipients|length }}. Si no eliges ninguno, se envía a todos.</p>
+      <div class="recipient-list">{% for card in recipients %}<label class="check"><input type="checkbox" name="cards" value="{{ card.id }}"> {{ card.name }}</label>{% endfor %}</div>
+      <button>Revisar aviso</button>
+      {% else %}<p class="warning">Todavía no hay clientes con avisos de la app activados.</p><button disabled>Revisar aviso</button>{% endif %}
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Cómo funciona</h2>
+    <p class="hint">El cliente activa los avisos desde su tarjeta o sus datos. El navegador le pide permiso; puede desactivarlo cuando quiera sin perder su tarjeta.</p>
+    <p class="hint">El aviso caduca si no se entrega a tiempo. Los envíos se reintentan sin duplicar y puedes revisar el resultado.</p>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

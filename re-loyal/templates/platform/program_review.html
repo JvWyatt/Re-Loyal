@@ -1,0 +1,23 @@
+{% extends 'platform/base.html' %}{% block content %}
+<div class="heading"><h1>Revisar cambio</h1><a class="button secondary" href="{{ url_for('business.program') }}">Volver al editor</a></div>
+<p class="notice">El borrador cambia la meta, la recompensa o las condiciones. Elige cómo tratar los ciclos con avance. Los derechos ya ganados se protegen siempre.</p>
+<div class="review-grid">
+{% for review in reviews %}
+  <section class="panel">
+    <h2>{{ review.label }}</h2>
+    <p class="hint">{{ review.affected }} tarjeta(s) con avance cambian de ciclo.</p>
+    <div class="table-scroll"><table>
+      <thead><tr><th>Cliente</th><th>Ahora</th><th>Después</th></tr></thead>
+      <tbody>{% for row in review.rows %}<tr><td>{{ row.name }}{% if row.protected %} <span class="badge">Derecho protegido</span>{% endif %}</td><td>{{ row.old }} / {{ row.old_goal }}</td><td>{{ row.new }} / {{ row.new_goal }}{% if row.credit %} · {{ row.credit }} de crédito{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <form method="post" action="{{ url_for('business.program_apply') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="review_token" value="{{ review.token }}">
+      <label>Motivo de la transición<input name="reason" value="Actualización del programa" required maxlength="200"></label>
+      <label class="check"><input type="checkbox" name="confirm" value="yes" required> Revisé el impacto y confirmo la transición.</label>
+      <button {{ 'disabled' if review.policy!='finish' and not review.affected }}>Aplicar «{{ review.label }}»</button>
+    </form>
+  </section>
+{% endfor %}
+</div>
+{% endblock %}

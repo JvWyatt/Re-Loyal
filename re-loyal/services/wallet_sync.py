@@ -126,7 +126,17 @@ class WalletSync:
                 save_link(account, oid, self.config.origins)
             except Exception:
                 raise WalletError('No se pudo firmar el enlace Wallet. No se creó el objeto.') from None
-            hero = ''  # Editor simplificado: sin imágenes de sellos que tapen el fondo.
+            # Sellos gráficos: arte público e inmutable por condiciones y saldo, sin PII.
+            api_base = self.config.public_base if self.config.public_base.startswith('https://') else ''
+            terms_id = card.get('terms_id')
+            if api_base and terms_id:
+                balance = min(card['stamps'], card['goal'])
+                hero = f'{api_base}/art/terms/{terms_id}/{balance}.png'
+            elif api_base:
+                balance = min(card['stamps'], program['goal'])
+                hero = f'{api_base}/art/{bid}/{revision}/{balance}.png'
+            else:
+                hero = ''
             public_url = (self.config.public_base + '/p/' + business['slug'] if self.config.public_base else '')
             saved = self.wallet.sync_card(class_id, oid, card, program, hero, public_url)
             with self.store.repo.transaction() as db:

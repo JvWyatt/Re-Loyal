@@ -23,7 +23,7 @@
   <p class="hint" data-selection-readiness role="status">Marca las casillas para elegir destinatarios.</p>
   {% if mode!='real' %}<p class="hint">Modo DEMO: puedes revisar la selección de pases elegibles, pero no enviar. No se simulan notificaciones.</p>{% endif %}
   <div class="table-scroll"><table class="customer-table"><thead><tr><th><span class="sr-only">Seleccionar</span></th><th>Cliente</th><th>Sellos</th><th>Recompensa</th><th>Google Wallet</th><th>Acciones</th></tr></thead><tbody>
-  {% for c in cards %}<tr><td class="selection-cell"><input type="checkbox" data-recipient value="{{ c.id }}" data-eligible="{{ 'yes' if eligible(c) else 'no' }}" aria-label="Seleccionar a {{ c.name }}"></td><td class="customer-cell"><strong>{{ c.name }}</strong><small>{{ c.phone }}</small></td><td data-label="Sellos">{{ c.stamps }} de {{ c.goal }}</td><td data-label="Recompensa">{{ 'Canjeada' if c.redeemed else ('Disponible' if c.stamps>=c.goal else 'En progreso') }}</td><td class="wallet-cell"><small>{{ 'Pase guardado' if eligible(c) else 'Guardado no confirmado' }}</small></td><td class="actions-cell">{{ icon_link(url_for('business.scan',code=c.id),'Ver tarjeta de ' ~ c.name,'card','Ver tarjeta') }}{{ icon_link(url_for('business.delete_customer',cid=c.id),'Eliminar a ' ~ c.name,'trash','Eliminar') }}</td></tr>
+  {% for c in cards %}<tr><td class="selection-cell"><input type="checkbox" data-recipient value="{{ c.id }}" data-eligible="{{ 'yes' if eligible(c) else 'no' }}" aria-label="Seleccionar a {{ c.name }}"></td><td class="customer-cell"><strong><a href="{{ url_for('business.customer_detail',cid=c.id) }}">{{ c.name }}</a></strong><small>{{ c.phone }}</small></td><td data-label="Sellos">{{ c.stamps }} de {{ c.goal }}</td><td data-label="Recompensa">{{ 'Canjeada' if c.redeemed else ('Disponible' if c.stamps>=c.goal else 'En progreso') }}</td><td class="wallet-cell"><small>{{ 'Pase guardado' if eligible(c) else 'Guardado no confirmado' }}</small></td><td class="actions-cell">{{ icon_link(url_for('business.scan',code=c.id),'Ver tarjeta de ' ~ c.name,'card','Ver tarjeta') }}{{ icon_link(url_for('business.delete_customer',cid=c.id),'Eliminar a ' ~ c.name,'trash','Eliminar') }}</td></tr>
   {% else %}<tr><td colspan="6">No hay clientes con este filtro.</td></tr>{% endfor %}
   </tbody></table></div>
   {% if pages>1 %}<nav class="heading" aria-label="Páginas de clientes">{% if page>1 %}<a href="{{ links[page-1] }}" data-customer-page>Anterior</a>{% endif %}<span>Página {{ page }} de {{ pages }}</span>{% if page<pages %}<a href="{{ links[page+1] }}" data-customer-page>Siguiente</a>{% endif %}</nav>{% endif %}</section>
@@ -31,4 +31,13 @@
     <div class="message-composer"><label>Título<input name="header" maxlength="28" required></label><label>Mensaje<textarea name="body" maxlength="160" required></textarea></label><label>Cómo comunicarlo<select name="message_type"><option value="TEXT_AND_NOTIFY">Mensaje en la tarjeta + solicitar notificación</option><option value="TEXT">Solo mensaje en la tarjeta, sin notificación</option></select></label><p class="hint">Destinatarios: pases guardados. Máximo 3 solicitudes de aviso por pase en 24 h. Mantenemos un único mensaje propio vigente y el historial aquí. Los mensajes ajenos no se eliminan. Google controla el aviso; aceptación no confirma recepción.</p><button data-review-message disabled>Revisar antes de enviar →</button></div>
   </details>
 </form>
+<details class="panel"><summary>Reiniciar el ciclo de varias tarjetas</summary>
+<form method="post" action="{{ url_for('business.bulk_reset') }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="hint">Solo las tarjetas visibles en esta página. El avance se archiva; las recompensas ganadas se protegen.</p>
+  <div class="recipient-list">{% for c in cards %}<label class="check"><input type="checkbox" name="cards" value="{{ c.id }}"> {{ c.name }} · {{ c.stamps }}/{{ c.goal }}</label>{% endfor %}</div>
+  <label>Motivo<input name="reason" required maxlength="200" value="Reinicio masivo revisado"></label>
+  <label class="check"><input type="checkbox" name="confirm" value="yes" required> Confirmo el reinicio de las tarjetas seleccionadas.</label>
+  <button class="secondary">Reiniciar seleccionadas</button>
+</form></details>
 {% endblock %}

@@ -5,11 +5,11 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 
-def enqueue(db, kind, bid, *, cid=None, key, payload=None):
+def enqueue(db, kind, bid, *, cid=None, key, payload=None, available_at=0):
     stamp = datetime.now(timezone.utc).isoformat()
-    db.execute('''INSERT INTO wallet_jobs(id,kind,business_id,card_id,payload,dedupe_key,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING''',
-        (uuid4().hex, kind, bid, cid, json.dumps(payload or {}), key, stamp, stamp))
+    db.execute('''INSERT INTO wallet_jobs(id,kind,business_id,card_id,payload,dedupe_key,created_at,updated_at,available_at)
+        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING''',
+        (uuid4().hex, kind, bid, cid, json.dumps(payload or {}), key, stamp, stamp,available_at))
 
 
 class Jobs:

@@ -5,6 +5,9 @@ from urllib.parse import urlparse
 ASSETS = frozenset({'gol_dorado_logo.png', 'gol_dorado_sello_vacio.png',
                     'gol_dorado_sello_normal.png', 'gol_dorado_sello_final.png'})
 
+# Contenido mínimo por defecto en la tarjeta; el resto es opcional.
+DEFAULT_VISIBLE = ('reward', 'status', 'remaining')
+
 
 class PlatformError(ValueError):
     pass
@@ -24,7 +27,7 @@ def contrast_color(background):
 def information_fields(data):
     """Hasta tres textos de detalles; no son código ni campos calculados editables."""
     allowed = ('reward', 'status', 'remaining', 'description', 'conditions')
-    chosen = data.get('visible_fields', list(allowed))
+    chosen = data.get('visible_fields', list(DEFAULT_VISIBLE))
     if not isinstance(chosen, list) or len(chosen) > 5 or any(k not in allowed for k in chosen):
         raise PlatformError('Campos visibles inválidos.')
     custom = data.get('custom_fields', [])
@@ -40,7 +43,7 @@ def information_fields(data):
 
 
 def class_modules(program):
-    visible = program.get('visible_fields', ['reward', 'status', 'description', 'conditions'])
+    visible = program.get('visible_fields', list(DEFAULT_VISIBLE))
     modules = [{'id': key, 'header': title, 'body': program[key]}
                for key, title in (('description', 'Programa'), ('conditions', 'Condiciones')) if key in visible]
     modules.extend({'id': f'custom_{i}', 'header': field['label'], 'body': field['value']}
@@ -49,7 +52,7 @@ def class_modules(program):
 
 
 def card_modules(program, card):
-    visible = program.get('visible_fields', ['reward', 'status', 'description', 'conditions'])
+    visible = program.get('visible_fields', list(DEFAULT_VISIBLE))
     state = 'Recompensa entregada' if card['redeemed'] else ('Recompensa disponible' if card['stamps'] >= card['goal'] else 'En progreso')
     return [{'id': key, 'header': title, 'body': value} for key, title, value in (
         ('reward', 'Recompensa', program['reward']), ('status', 'Estado', state),
@@ -73,6 +76,16 @@ def phone(value):
     if not 8 <= len(digits) <= 15:
         raise PlatformError('El teléfono debe contener entre 8 y 15 dígitos.')
     return digits
+
+
+def email_address(value):
+    """Correo opcional: vacío permitido; nunca se usa para enviar todavía."""
+    value = (value or '').strip()
+    if not value:
+        return ''
+    if len(value) > 254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', value):
+        raise PlatformError('Introduce un correo electrónico válido o déjalo vacío.')
+    return value
 
 
 def image_url(value, required=False):
@@ -124,4 +137,5 @@ def default_program(name='Gol Dorado', logo=''):
             'conditions': 'Máximo un sello al día. Canjea la recompensa antes de comenzar el siguiente ciclo.',
             'primary': '#183E37', 'secondary': '#D9E9B4',
             'logo': logo or '/assets/gol_dorado_logo.png',
-            'empty': '', 'stamp': '', 'final': '', 'reward_image': ''}
+            'empty': '', 'stamp': '', 'final': '', 'reward_image': '',
+            'visible_fields': list(DEFAULT_VISIBLE), 'custom_fields': []}

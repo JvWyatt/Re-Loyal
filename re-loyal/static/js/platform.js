@@ -142,9 +142,79 @@ if (editor) {
   editor.querySelectorAll('[data-remove-image]').forEach(button => button.addEventListener('click', () => {
     const key=button.dataset.removeImage;editor.elements.namedItem(key).value='';editor.querySelector(`[data-upload-preview="${key}"]`).hidden=true;update();
   }));
-  editor.querySelectorAll('[data-field-up]').forEach(button => button.addEventListener('click', () => {
-    const row = button.closest('.custom-field'); if (row.previousElementSibling) {row.parentNode.insertBefore(row, row.previousElementSibling);update();}
-  }));
+  // Pestañas compactas: sin JS todos los paneles quedan visibles y el formulario sigue funcionando.
+  const tabs = [...editor.querySelectorAll('[data-editor-tab]')];
+  const panels = tabs.map(tab => document.getElementById(tab.getAttribute('aria-controls')));
+  const selectTab = (index, focus) => {
+    tabs.forEach((tab, i) => {
+      const active = i === index;
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.tabIndex = active ? 0 : -1;
+      if (panels[i]) panels[i].hidden = !active;
+    });
+    if (focus) tabs[index].focus();
+  };
+  if (tabs.length) {
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => selectTab(i));
+      tab.addEventListener('keydown', event => {
+        if (!['ArrowRight','ArrowLeft','Home','End'].includes(event.key)) return;
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length-1
+          : (i + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+        selectTab(next, true);
+      });
+    });
+    selectTab(0);
+    // Un campo inválido de otra pestaña debe quedar visible antes de que el navegador lo enfoque.
+    editor.addEventListener('invalid', event => {
+      const owner = tabs.findIndex((tab, i) => panels[i] && panels[i].contains(event.target));
+      if (owner >= 0) selectTab(owner, false);
+      else tabs.forEach((tab, i) => { if (panels[i]) panels[i].hidden = false; });
+    }, true);
+  }
+  // Muestras de color: fijan el input real y mantienen el estado accesible.
+  const primary = editor.elements.namedItem('primary');
+  const swatches = [...editor.querySelectorAll('[data-color]')];
+  if (primary && swatches.length) {
+    const syncSwatches = () => swatches.forEach(swatch => swatch.setAttribute('aria-pressed', swatch.dataset.color.toLowerCase() === String(primary.value).toLowerCase() ? 'true' : 'false'));
+    swatches.forEach(swatch => swatch.addEventListener('click', () => { primary.value = swatch.dataset.color; syncSwatches(); update(); }));
+    primary.addEventListener('input', syncSwatches);
+    syncSwatches();
+  }
+  // Campos propios añadidos de uno en uno, con identificadores estables y máximo de tres.
+  const customList = editor.querySelector('[data-custom-fields]');
+  const customTemplate = editor.querySelector('[data-custom-template]');
+  const customAdd = editor.querySelector('[data-field-add]');
+  let customSeq = customList ? customList.querySelectorAll('[data-custom-row]').length : 0;
+  const customRows = () => customList ? [...customList.querySelectorAll('[data-custom-row]')] : [];
+  const refreshCustom = () => {
+    if (customAdd) customAdd.disabled = customRows().length >= 3;
+    customRows().forEach((row, index) => { const up = row.querySelector('[data-field-up]'); if (up) up.disabled = index === 0; });
+  };
+  const bindRow = row => {
+    const label = row.querySelector('input[name=field_label]');
+    const value = row.querySelector('input[name=field_value]');
+    if (label && value) {
+      const id = 'field-' + (customSeq++) + '-' + Math.random().toString(36).slice(2, 7);
+      label.id = 'custom-label-' + id; value.id = 'custom-value-' + id;
+      label.closest('label').htmlFor = label.id; value.closest('label').htmlFor = value.id;
+    }
+    row.querySelector('[data-field-remove]')?.addEventListener('click', () => { row.remove(); refreshCustom(); update(); });
+    row.querySelector('[data-field-up]')?.addEventListener('click', () => {
+      if (row.previousElementSibling) { row.parentNode.insertBefore(row, row.previousElementSibling); refreshCustom(); update(); }
+    });
+  };
+  if (customList && customTemplate && customAdd) {
+    customRows().forEach(bindRow);
+    customAdd.addEventListener('click', () => {
+      if (customRows().length >= 3) return;
+      const row = customTemplate.content.firstElementChild.cloneNode(true);
+      customList.append(row); bindRow(row); refreshCustom(); update();
+      row.querySelector('input')?.focus();
+    });
+    refreshCustom();
+  }
 }
 // Cámara/foto: decodificación local, sin subir imágenes del cliente al servidor.
 const scan = document.querySelector('[data-scan]');
@@ -230,6 +300,65 @@ window.addEventListener('beforeinstallprompt', event => {
 installButtons.forEach(button=>button.addEventListener('click', async()=>{
   if(!installPrompt)return;await installPrompt.prompt();installPrompt=null;installButtons.forEach(item=>item.hidden=true);
 }));
+// Avisos de esta app (PWA Web Push): independientes de Google Wallet y de WhatsApp.
+const pushToggle = document.querySelector('[data-push-toggle]');
+if (pushToggle) {
+  const pushStatus = pushToggle.parentElement.querySelector('[data-push-status]');
+  const setStatus = text => { if (pushStatus) pushStatus.textContent = text; };
+  const toKey = value => {
+    const padding = '='.repeat((4 - value.length % 4) % 4);
+    const raw = atob((value + padding).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(raw, character => character.charCodeAt(0));
+  };
+  const csrfValue = document.querySelector('meta[name=csrf-token]')?.content || '';
+  const registration = () => navigator.serviceWorker.ready;
+  const currentSubscription = async () => (await registration()).pushManager.getSubscription();
+  const post = async (url, data) => {
+    const body = new FormData(); body.set('csrf', csrfValue);
+    Object.entries(data).forEach(([name, value]) => body.set(name, value));
+    const response = await fetch(url, {method:'POST', body, cache:'no-store', headers:{Accept:'application/json'}});
+    if (!response.ok) { let reason = 'No se pudo completar la operación.'; try { reason = (await response.json()).reason || reason; } catch (_) {} throw new Error(reason); }
+  };
+  const refreshLabel = async () => {
+    try { const subscription = await currentSubscription(); pushToggle.textContent = subscription ? 'Desactivar avisos de esta app' : 'Activar avisos de esta app'; }
+    catch (_) { setStatus('Este navegador no admite avisos de la app.'); }
+  };
+  refreshLabel();
+  pushToggle.addEventListener('click', async () => {
+    pushToggle.disabled = true;
+    try {
+      const subscription = await currentSubscription();
+      if (subscription) {
+        await post(pushToggle.dataset.unsubscribeUrl, {endpoint: subscription.endpoint});
+        await subscription.unsubscribe();
+        setStatus('Avisos desactivados en este dispositivo.');
+      } else {
+        if (!('PushManager' in window)) throw new Error('Este navegador no admite avisos de la app.');
+        if (Notification.permission === 'denied') throw new Error('El navegador bloqueó las notificaciones. Habilítalas en sus ajustes.');
+        if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') throw new Error('No se concedió permiso para mostrar avisos.');
+        const created = await (await registration()).pushManager.subscribe({userVisibleOnly:true, applicationServerKey:toKey(pushToggle.dataset.serverKey)});
+        await post(pushToggle.dataset.subscribeUrl, {subscription: JSON.stringify(created.toJSON())});
+        setStatus('Avisos activados en este dispositivo.');
+      }
+    } catch (error) { setStatus(error.message); }
+    finally { pushToggle.disabled = false; refreshLabel(); }
+  });
+}
+const pushCheck = document.querySelector('[data-push-status-url]');
+if (pushCheck) {
+  const output = document.querySelector('[data-push-status]');
+  pushCheck.addEventListener('click', async () => {
+    try {
+      const response = await fetch(pushCheck.dataset.pushStatusUrl, {headers:{Accept:'application/json'},cache:'no-store'});
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      const labels = {queued:'en cola',sent:'enviados',failed:'fallidos',expired:'caducados',gone:'sin dispositivo'};
+      const counts = Object.entries(result.counts).map(([status, count]) => `${count} ${labels[status] || status}`).join(' · ');
+      output.textContent = counts || 'Sin envíos todavía.';
+      if (!result.pending) pushCheck.textContent = 'Estado actualizado';
+    } catch (_) { output.textContent = 'No se pudo comprobar el estado. Actualiza la página; no repitas el envío.'; }
+  });
+}
 const networkStatus = document.querySelector('[data-network-status]');
 const updateNetwork = () => { if(networkStatus) networkStatus.hidden=navigator.onLine; };
 window.addEventListener('online',updateNetwork);window.addEventListener('offline',updateNetwork);updateNetwork();

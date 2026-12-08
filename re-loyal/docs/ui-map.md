@@ -6,18 +6,21 @@
 | Admin `/admin/` | Gestionar local | Edición de cuenta en desplegable; nombre/logo/estado visibles |
 | Contexto admin `/business/*` | Mismas operaciones que negocio | Aviso persistente del local y vuelta al panel; rol real no cambia. Token ligado al local impide escrituras desde pestañas antiguas |
 | Resumen `/business/` | Dar sellos | Solo métricas esenciales y últimos clientes; totales incluyen ciclos anteriores |
-| Clientes `/business/customers` | Buscar/filtrar/abrir tarjeta | Tabla en escritorio, fichas sin scroll lateral en móvil; eliminar requiere otra pantalla |
+| Clientes `/business/customers` | Buscar/filtrar/abrir ficha | Tabla en escritorio, fichas sin scroll lateral en móvil; reinicios y borrado requieren revisión |
+| Ficha `/business/customers/<id>` | Gestionar cliente | Datos/correo opcional, progreso, premios, historial y auditoría; reinicio individual con versión y motivo |
 | Mensajes, dentro de Clientes | Seleccionar → redactar → revisar/confirmar | Redactor aparece al seleccionar; no se envía en DEMO ni se promete entrega |
+| Avisos PWA `/business/push` | Redactar → revisar → confirmar | Solo suscripciones PWA activas, canal separado de Wallet y de `hasUsers` |
+| Promociones `/business/promotions` | Programar/finalizar | Temporal o mensual; impacto y política de transición explícitos |
 | Dar sellos `/business/scan` | Cámara, foto o código → identificar → confirmar sello | Lector local alternativo; detener cámara; pruebas y Wallet en detalles. No hay escaneo que sume automáticamente |
 | Cliente identificado | Dar sello / entregar recompensa / nuevo ciclo | Solo acción válida según estado. Se conserva historial y aparece el ciclo |
 | Eliminar `/business/customers/<id>/delete` | Confirmar borrado | Cancelar visible, checkbox obligatorio, consecuencias y baja externa explicadas |
-| Tu tarjeta `/business/program` | Guardar y publicar | Logo, fondo, recompensa y meta. Textos/condiciones avanzados; sin sellos gráficos ni color de texto Google ficticio |
+| Tu tarjeta `/business/program` | Guardar y publicar | Pestañas compactas, muestras de color y campos propios opcionales; esenciales por defecto. Los sellos gráficos del objeto se generan en `heroImage` con HTTPS |
 | Compartir `/business/qr` | Abrir/copiar URL o descargar QR | La misma URL sirve en NFC. IP LAN explícita, no localhost en teléfono |
 | Ajustes `/business/settings` | Reintentar pendientes | Estado de Google, bajas, Apple no conectado y WhatsApp futuro separados |
-| Programa público `/p/<slug>` | Alta | Dos datos, consentimiento; error de duplicado en contexto y recuperación visible |
+| Programa público `/p/<slug>` | Alta | Nombre y teléfono obligatorios, correo opcional y consentimiento; duplicado con recuperación visible |
 | Recuperación `/recover` | Teléfono + código privado | No SMS simulado ni acceso por número solo |
 | Tarjeta `/card` | Mostrar QR / agregar Wallet / descargar | Diseño limpio y QR único, no duplicado en dos paneles; estado extra plegado |
-| Mis datos `/profile` | Editar datos y preferencia WhatsApp futura | Cambio de teléfono protegido; Wallet usa pase guardado, sin casilla adicional |
+| Mis datos `/profile` | Editar datos y preferencias | Correo opcional; cambio de teléfono protegido; Wallet usa pase guardado. Web Push opt-in solo en producción |
 | Descarga `/card.png` | Guardar representación física/digital | Logo superior, información mínima y QR inferior; instantánea no actualizable |
 
 ## Principios aplicados
