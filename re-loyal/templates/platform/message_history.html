@@ -1,0 +1,7 @@
+{% extends 'platform/base.html' %}{% block content %}
+<div class="heading"><div><span class="eyebrow">CADA CONVERSACIÓN CUENTA</span><h1>Tus mensajes</h1><p class="muted">Un mensaje vigente en el pase. El historial de tu negocio, aquí.</p></div><a class="button secondary" href="/business/customers">Elegir destinatarios →</a></div>
+<section class="panel"><div class="heading"><h2>Historial completo</h2><span class="badge">{{ total }} mensajes</span></div>
+{% for c in campaigns %}<a class="list-row" href="{{ url_for('business.message',campaign=c.id) }}"><span><strong>{{ c.header }}</strong><small>{{ c.created_at[:10] }} · {{ 'Solo mensaje' if c.message_type=='TEXT' else 'Mensaje y solicitud de aviso' }}</small></span><span>{{ c.accepted or 0 }} / {{ c.recipients }} aceptados →</span></a>{% else %}<div class="empty-state"><h3>Aún no has enviado mensajes</h3><p>Selecciona pases guardados desde Clientes para comenzar.</p></div>{% endfor %}
+{% if pages>1 %}<nav class="actions" aria-label="Páginas del historial">{% if page>1 %}<a href="{{ url_for('business.message_history',page=page-1) }}">Anterior</a>{% endif %}<span>{{ page }} de {{ pages }}</span>{% if page<pages %}<a href="{{ url_for('business.message_history',page=page+1) }}">Siguiente</a>{% endif %}</nav>{% endif %}</section>
+<p class="hint">Aceptación no confirma recepción. Sustituir un mensaje en Google no elimina esta auditoría. La eliminación explícita de un cliente mantiene su procedimiento de privacidad y retirada de asociaciones.</p>
+{% endblock %}

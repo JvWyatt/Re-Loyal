@@ -89,10 +89,12 @@ class WalletCampaigns:
             reasons.append('Google no ha confirmado el pase guardado')
         return reasons
 
-    def prepare(self, bid, actor, ids, header, body, *, campaign_id=None):
+    def prepare(self, bid, actor, ids, header, body, *, campaign_id=None, message_type='TEXT_AND_NOTIFY'):
         if self.store.config.mode != 'real':
             raise PlatformError('Los mensajes Wallet necesitan modo REAL. DEMO no simula envíos.')
         header, body = self.validate_message(header, body)
+        if message_type not in ('TEXT','TEXT_AND_NOTIFY'):
+            raise PlatformError('Selecciona mensaje silencioso o mensaje con aviso.')
         ids = list(dict.fromkeys(ids))
         if not ids:
             raise PlatformError('Selecciona al menos un cliente.')
@@ -108,11 +110,12 @@ class WalletCampaigns:
             if existing:
                 previous = {r[0] for r in db.execute('SELECT card_id FROM wallet_recipients WHERE campaign_id=?', (campaign,))}
                 if (existing['business_id'] != bid or existing['actor_id'] != actor
-                        or existing['header'] != header or existing['body'] != body or previous != set(ids)):
+                        or existing['header'] != header or existing['body'] != body or previous != set(ids)
+                        or existing['message_type'] != message_type):
                     raise PlatformError('Esta revisión ya se utilizó. Vuelve a Clientes para preparar otro mensaje.')
                 return campaign
-            db.execute('INSERT INTO wallet_campaigns(id,business_id,actor_id,header,body,created_at) VALUES(?,?,?,?,?,?)',
-                       (campaign, bid, actor, header, body, now()))
+            db.execute('INSERT INTO wallet_campaigns(id,business_id,actor_id,header,body,created_at,message_type) VALUES(?,?,?,?,?,?,?)',
+                       (campaign, bid, actor, header, body, now(), message_type))
             for card in cards:
                 db.execute('''INSERT INTO wallet_recipients(id,campaign_id,business_id,card_id,object_id)
                     VALUES(?,?,?,?,?)''', (uid(), campaign, bid, card['id'], card['object_id']))
@@ -218,19 +221,26 @@ class WalletCampaigns:
             if not program or not program['class_id'] or not recipient['object_id'].startswith(self.store.config.issuer + '.'):
                 raise PlatformError('Configuración del emisor no compatible con el pase.')
             if not reconcile:
-                quota = db.execute('''SELECT COUNT(*) FROM wallet_recipients WHERE card_id=? AND attempted_at>?
-                    AND status IN ('sending','accepted','unknown')''', (card['id'], tick - 86400)).fetchone()[0]
+                quota = db.execute('''SELECT COUNT(*) FROM wallet_recipients r JOIN wallet_campaigns c ON c.id=r.campaign_id
+                    WHERE r.card_id=? AND r.attempted_at>? AND c.message_type='TEXT_AND_NOTIFY'
+                    AND r.status IN ('sending','accepted','unknown')''', (card['id'], tick - 86400)).fetchone()[0]
                 uncertain = db.execute('''SELECT 1 FROM wallet_recipients WHERE card_id=?
                     AND status IN ('sending','unknown') AND (attempted_at>? OR lease_until>?)''',
                                        (card['id'], tick - 86400, tick)).fetchone()
-                if quota >= 3 or uncertain:
+                if (content['message_type'] == 'TEXT_AND_NOTIFY' and quota >= 3) or uncertain:
                     db.execute("UPDATE wallet_recipients SET status='failed',error='Límite diario o envío previo pendiente de comprobar' WHERE id=?", (recipient_id,))
                     return
             db.execute("UPDATE wallet_recipients SET status='sending',lease_until=?,attempted_at=COALESCE(attempted_at,?) WHERE id=?",
-                       (tick + 300, tick, recipient_id))
+                        (tick + 300, tick, recipient_id))
+            owned_messages = [{'id':'reloyal-'+r['id'],'header':r['header'],'body':r['body']} for r in db.execute('''SELECT r.id,c.header,c.body FROM wallet_recipients r
+                JOIN wallet_campaigns c ON c.id=r.campaign_id AND c.business_id=r.business_id
+                WHERE r.business_id=? AND r.card_id=? AND r.id<>? AND c.confirmed_at<=?
+                AND r.status IN ('accepted','unknown','sending')''',
+                (bid, card['id'], recipient_id, content['confirmed_at']))]
         try:
             status = self.wallet.message(program['class_id'], recipient['object_id'], recipient['card_id'],
-                                         'reloyal-' + recipient_id, content['header'], content['body'], reconcile=reconcile)
+                                         'reloyal-' + recipient_id, content['header'], content['body'], reconcile=reconcile,
+                                         message_type=content['message_type'], owned_messages=owned_messages)
             error = None if status == 'accepted' else 'No aparece confirmado en Google. No se reenvía para evitar duplicados.'
         except WalletMessageRejected as problem:
             status, error = 'failed', str(problem)
@@ -241,9 +251,9 @@ class WalletCampaigns:
             db.execute('UPDATE wallet_recipients SET status=?,error=?,lease_until=0 WHERE id=? AND business_id=?',
                        (status, error, recipient_id, bid))
 
-    def history(self, bid):
+    def history(self, bid, *, limit=20, offset=0):
         with self.store.repo.read() as db:
             return [dict(r) for r in db.execute('''SELECT c.*,COUNT(r.id) AS recipients,
                 SUM(r.status='accepted') AS accepted FROM wallet_campaigns c
                 JOIN wallet_recipients r ON r.campaign_id=c.id
-                WHERE c.business_id=? GROUP BY c.id ORDER BY c.created_at DESC LIMIT 20''', (bid,))]
+                WHERE c.business_id=? GROUP BY c.id ORDER BY c.created_at DESC LIMIT ? OFFSET ?''', (bid,limit,offset))]

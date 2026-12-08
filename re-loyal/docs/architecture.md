@@ -1,6 +1,12 @@
 # Arquitectura de plataforma
 
-## Estado vigente — consolidación 0–2, esquema v4
+## Estado vigente — producto visual y esquema v5
+
+El [informe de rediseño](redisenio-producto.md) y [ADR 0004](adr/0004-producto-visual-wallet-pwa.md)
+amplían las etapas 0–2: AppShell adaptativo, mapper único en services/wallet_design.py,
+imágenes cargadas desde dispositivo, saldos nativos y un mensaje propio vigente con
+historial completo, además de PWA sin caché de datos privados. v5 solo añade el tipo
+de mensaje; no transforma movimientos ni genera trabajos históricos al migrar.
 
 Referencia de ejecución: [README raíz](../../README.md). Decisiones: [ADR 0001](adr/0001-consolidacion-aprobada.md), [ADR 0002](adr/0002-entorno-y-ejecucion.md), [ADR 0003](adr/0003-persistencia-y-trabajos-durables.md).
 
@@ -58,7 +64,7 @@ El CLI de desarrollo es el dueño de migración, servidor y worker. Las fábrica
 
 Contraseñas scrypt, sesión firmada HttpOnly/SameSite, CSRF en todos los POST y rate limits persistentes. Clave de sesión privada persistente en desarrollo; producción exige clave explícita. No OTP ficticio: código privado + teléfono para recuperación, código obligatorio al cambiar teléfono. La preferencia comercial histórica es independiente de Wallet. QR individual no permite modificaciones. Uploads raster decodificados/re-encodeados, límites y propiedad del tenant. La descarga remota para PNG usa public_image con controles SSRF; no se promete hosting público de las imágenes subidas.
 
-APP_ENV distingue desarrollo, tests y producción. Desarrollo usa Google real sin alternar modos; las fixtures test conservan compatibilidad DEMO/REAL y LAN histórica. El CLI normal rechaza ese LAN DEMO. Recursos subidos aún necesitan hosting HTTPS real para Wallet. No se añaden proveedores, publicación ni rediseño visual en estas etapas.
+APP_ENV distingue desarrollo, tests y producción. Desarrollo usa Google real sin alternar modos; las fixtures test conservan compatibilidad DEMO/REAL y LAN histórica. El CLI normal rechaza ese LAN DEMO. Recursos subidos usan el origen público HTTPS de la aplicación o assets; ese dominio debe estar realmente desplegado. No se añaden proveedores ni se publica un servidor automáticamente.
 
 ## Conservación y limpieza
 

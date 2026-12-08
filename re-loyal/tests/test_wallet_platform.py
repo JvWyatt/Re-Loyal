@@ -51,7 +51,7 @@ class Transport:
             self.resources[key] = copy.deepcopy(data)
         elif method == 'PATCH':
             if resource.startswith('loyaltyObject/') and body.get('state') != 'EXPIRED':
-                assert body['notifyPreference'] == 'NOTIFY_ON_UPDATE'
+                assert 'notifyPreference' not in body  # Actualizaciones y limpieza silenciosas.
             self.resources[resource].update(body)
             data = copy.deepcopy(self.resources[resource])
             if resource.startswith('loyaltyClass/'):
@@ -99,7 +99,8 @@ def test_create_stamp_patch_and_has_users(setup, transport):
     assert sync.sync(bid,cid)
     after = store.card(bid,cid)
     assert after['object_id']==oid and after['has_users'] and after['wallet_state']=='ready'
-    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']=={'int':1}
+    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']=={'int':6}
+    assert transport.resources['loyaltyObject/'+oid]['secondaryLoyaltyPoints']['balance']=={'int':0}
     assert sum(method=='POST' and resource=='loyaltyObject' for method,resource,_ in transport.calls)==1
     assert sum(method=='PATCH' and resource.startswith('loyaltyObject/') for method,resource,_ in transport.calls)==1
     assert after['wallet_version']==after['version']
@@ -110,7 +111,7 @@ def test_400_enum_regression(setup, transport):
     assert sync.sync(bid,cid)
     assert sync.sync(bid,cid)
     patch=[body for method,resource,body in transport.calls if method=='PATCH' and resource.startswith('loyaltyObject/')][0]
-    assert patch['notifyPreference']=='NOTIFY_ON_UPDATE'
+    assert 'notifyPreference' not in patch
 
 
 def test_global_program_patch_preserves_object(setup,transport):
@@ -121,7 +122,7 @@ def test_global_program_patch_preserves_object(setup,transport):
     p=store.program(bid);p['name']='Nuevo nombre';store.save_program(bid,p);store.publish(bid)
     assert sync.sync(bid,cid)
     assert store.card(bid,cid)['object_id']==oid
-    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==1
+    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==6
     class_id=transport.resources['loyaltyObject/'+oid]['classId']
     assert transport.resources['loyaltyClass/'+class_id]['programName']=='Nuevo nombre'
     assert sum(m=='POST' and r=='loyaltyClass' for m,r,_ in transport.calls)==1

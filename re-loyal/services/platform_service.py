@@ -159,11 +159,12 @@ class PlatformService:
     def save_program(self, bid, data):
         previous = self.program(bid)
         data = dict(data)
-        for key in ('empty', 'stamp', 'final', 'reward_image'):
+        for key in ('empty', 'stamp', 'final', 'reward_image', 'hero'):
             data.setdefault(key, previous.get(key, ''))
+        data.setdefault('front_layout', previous.get('front_layout','balance_first'))
         p = validate_program(data)
         with self.repo.transaction() as db:
-            for key in ('logo', 'empty', 'stamp', 'final', 'reward_image'):
+            for key in ('logo', 'hero', 'empty', 'stamp', 'final', 'reward_image'):
                 if p[key].startswith('/media/') and not db.execute(
                         'SELECT 1 FROM media WHERE filename=? AND business_id=?', (p[key][7:], bid)).fetchone():
                     raise PlatformError('La imagen no pertenece a tu negocio.')

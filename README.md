@@ -4,7 +4,7 @@ Una aplicación web de fidelización para administrador, negocios y clientes, co
 
 ## Estado y referencia oficial
 
-**La consolidación de etapas 0–2 está implementada; el proyecto no está certificado para producción.** La aplicación vigente se encuentra en `re-loyal/`. Este README es el punto de entrada. El [informe de etapas 0–2](re-loyal/docs/consolidacion-etapas-0-2.md) describe los cambios comprobados; la [auditoría previa](re-loyal/docs/auditoria-consolidacion.md) conserva el diagnóstico histórico, no instrucciones alternativas de ejecución.
+**La base de consolidación y el rediseño de producto están implementados; el proyecto no está certificado para producción.** La aplicación vigente se encuentra en `re-loyal/`. Este README es el punto de entrada. Consulta el [rediseño, Wallet y PWA](re-loyal/docs/redisenio-producto.md) y el [informe histórico de etapas 0–2](re-loyal/docs/consolidacion-etapas-0-2.md). La auditoría previa conserva el diagnóstico, no instrucciones alternativas de ejecución.
 
 La biblioteca `documentacion/` es referencia técnica, **no una aplicación ejecutable**. Contiene síntesis y extractos; las propiedades externas se contrastan con la documentación oficial y el esquema REST vigente.
 
@@ -60,7 +60,7 @@ No se necesita copiar, renombrar ni regenerar un JSON de servicio válido. Confi
 | `SECRET_KEY` | Estable y privada. Sin ella en desarrollo, se crea `session.key` junto a la DB con permiso 0600; se reutiliza. Producción exige clave explícita de al menos 32 caracteres. |
 | `PLATFORM_DATABASE` | Base activa. Por defecto `instance/platform.sqlite3`, relativa a `re-loyal/`. |
 | `PUBLIC_BASE_URL` | Origen público de enlaces. También afecta a hosts confiables y cookie HTTPS. |
-| `PUBLIC_ASSET_BASE_URL` | Origen HTTPS que **debe servir realmente** `/media` y `/art`. Configurarlo no sube ni publica archivos automáticamente. |
+| `PUBLIC_ASSET_BASE_URL` | Origen HTTPS opcional para `/media` y `/art`; si falta se usa PUBLIC_BASE_URL HTTPS. La aplicación sirve los archivos subidos y compone URLs, pero el dominio debe estar desplegado y accesible de verdad. El comercio no introduce URLs de imágenes. |
 | `PORT` | Puerto local, 5000 por defecto. |
 | `LOYALTY_TEST_TOOLS` | Herramientas explícitas de movimientos de prueba. No usar con clientes reales. |
 | `GOOGLE_WALLET_STAMP_*_URL` | Compatibilidad histórica; no son controles del editor activo. |
@@ -69,7 +69,7 @@ No debes alternar modos internos: configura una vez emisor, credencial y recurso
 
 ### Base de datos y cuentas
 
-Esquema vigente: **v4**. La fábrica Flask/WSGI no migra bases operativas. El comando oficial de desarrollo migra bajo lock **antes de iniciar web/worker**, con backup SQLite consistente y verificado antes de cada cambio de versión. Una migración fallida revierte su versión; las versiones previas ya completadas permanecen. Los backups `*.pre-vN.sqlite3` se guardan junto a la DB; nunca se sobrescriben.
+Esquema vigente: **v5**. v4 incorpora trabajos; v5 distingue mensajes silenciosos y con aviso sin transformar el ledger ni adoptar históricos. La fábrica Flask/WSGI no migra bases operativas. El comando oficial de desarrollo migra bajo lock **antes de iniciar web/worker**, con backup SQLite consistente y verificado antes de cada cambio de versión. Una migración fallida revierte su versión; las versiones previas ya completadas permanecen. Los backups `*.pre-vN.sqlite3` se guardan junto a la DB; nunca se sobrescriben.
 
 Antes del primer arranque actualizado, **detén tú mismo el servidor anterior desde su terminal**, especialmente si es anterior al mecanismo de locks. No ejecutes migraciones mientras otra instalación usa la DB. Si prefieres separar el mantenimiento: `python app.py --migrate` migra sin red y sin iniciar servicios. Conserva además un backup privado de configuración, DB y uploads; un backup de DB no respalda imágenes.
 
@@ -141,12 +141,23 @@ La prueba `integration` existente es histórica: llama a `GoogleWallet.prepare()
 
 `python app.py` usa Werkzeug de desarrollo y rechaza `APP_ENV=production`. **No se debe publicar directamente como despliegue comercial.** Se conserva la fábrica WSGI `app:create_app()`; el futuro despliegue debe ejecutar migraciones antes de servir y supervisar además `python app.py --worker` (foreground, DB ya migrada, singleton). No lances este worker adicional junto al arranque oficial de desarrollo. Producción exige SECRET_KEY explícita, PUBLIC_BASE_URL HTTPS y herramientas de pruebas desactivadas.
 
-Continúan pendientes el despliegue WSGI/TLS, bootstrap seguro de administrador, publicación real de imágenes, pruebas de carga, monitorización operativa, política de retención y validación en dispositivo. No se incorporan nuevos proveedores ni se implementan las etapas de editor, diseño o PWA todavía.
+Continúan pendientes el despliegue WSGI/TLS y dominio público, bootstrap seguro de administrador, pruebas de carga, monitorización y validación en dispositivo. No se incorporan nuevos proveedores.
+
+## Interfaz, Wallet y PWA
+
+- Navegación inferior móvil y lateral en escritorio: Inicio, Clientes, Sellos, Programa y Más. Cuenta separada; inicio centrado en actividad, no en repetir el menú.
+- Editor por secciones: logo, hero e imagen de recompensa por archivo/arrastre, fondo, orden de filas y detalles. La vista previa se genera desde el mismo mapper que Google; no ofrece posicionamiento HTML libre ni URLs manuales.
+- Restantes y premios disponibles usan campos nativos; sellos, historial, IDs y QR no cambian. Las actualizaciones normales son silenciosas.
+- Mensajes TEXT o TEXT_AND_NOTIFY: un mensaje propio vigente en el pase, mensajes ajenos intactos, historial administrativo paginado en `/business/messages`. Solo pase guardado determina elegibilidad. Un aviso solicitado no prueba recepción.
+- PWA con manifest/iconos y modo standalone. Service worker solo en producción; en desarrollo se eliminan únicamente registros/cachés propios. Nunca se cachean tarjetas privadas ni se guardan movimientos offline. Instalación depende de HTTPS/localhost y del navegador; iPhone usa Compartir → Añadir a pantalla de inicio.
+
+No se despliega un dominio ni se abre un túnel automáticamente. Si Google no puede acceder al HTTPS configurado, las imágenes locales funcionan en la web pero Wallet continúa pendiente. [Capturas, pruebas y comprobación personal](re-loyal/docs/redisenio-producto.md).
 
 ## Documentación
 
 - [Diagnóstico integral, inventario y plan de consolidación](re-loyal/docs/auditoria-consolidacion.md).
 - [Resultados y comprobación personal de etapas 0–2](re-loyal/docs/consolidacion-etapas-0-2.md).
+- [Rediseño visual, editor, mensajes e instalación PWA](re-loyal/docs/redisenio-producto.md).
 - [Decisiones arquitectónicas](re-loyal/docs/adr/).
 - [Referencia Wallet proporcionada](documentacion/Google-Wallet.md).
 - [Referencia de diseño web proporcionada](documentacion/Diseno-Web.md).

@@ -13,6 +13,8 @@ from services.card_art import render_card
 from services.google_wallet import WalletError
 from services.platform_service import PlatformService
 from services.wallet_sync import WalletSync
+from services.wallet_design import preview as wallet_preview
+from services.card_service import qr_data
 from web.security import FormSecurityError, bound_csrf, csrf_token, require_csrf
 
 
@@ -69,7 +71,9 @@ def register_platform(app, config, db_path, asset_dir):
                 'csrf_raw': raw_csrf, 'user': g.user,
                 'managed_business': managed, 'test_tools': config.test_tools,
                 'contrast': contrast_color,
-                'public_art': bool(config.asset_base),
+                'public_art': bool(config.asset_base or config.public_base.startswith('https://')),
+                'wallet_preview': wallet_preview, 'preview_qr': qr_data('VISTA-PREVIA'),
+                'app_environment': config.environment,
                 'admin_managing': admin_managing, 'build': app.config['BUILD_ID']}
 
     @app.get('/healthz')

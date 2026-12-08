@@ -219,6 +219,7 @@ def test_v2_migration_creates_backup_without_changing_accounts_or_cards(platform
         db.execute('DROP TABLE wallet_revocations')
         db.execute('DROP TABLE wallet_jobs')
         db.execute('DROP TABLE worker_heartbeats')
+        db.execute('ALTER TABLE wallet_campaigns DROP COLUMN message_type')
         db.execute('ALTER TABLE cycle_resets DROP COLUMN test')
         db.execute('PRAGMA user_version=2')
     PlatformRepository(store.repo.path)

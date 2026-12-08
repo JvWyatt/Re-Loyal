@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from repositories.schema import SCHEMA, CAMPAIGNS
 
-CURRENT_VERSION = 4
+CURRENT_VERSION = 5
 
 JOBS = '''
 CREATE TABLE wallet_jobs (
@@ -64,6 +64,8 @@ def _upgrade(db, target):
             next_attempt INTEGER NOT NULL DEFAULT 0)''')
     elif target == 4:
         statements(db, JOBS)
+    elif target == 5:
+        db.execute("ALTER TABLE wallet_campaigns ADD COLUMN message_type TEXT NOT NULL DEFAULT 'TEXT_AND_NOTIFY' CHECK(message_type IN ('TEXT','TEXT_AND_NOTIFY'))")
 
 
 def migrate(path, *, failpoint=None):

@@ -5,6 +5,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from domain.program import contrast_color
 from services.public_image import public_image
+from services.wallet_design import preview
 
 
 def font(size):
@@ -79,6 +80,7 @@ def render_card(program, balance, assets, uploads, card=None):
     if card is None:
         return render_progress_art(program, balance, assets, uploads)
     import qrcode
+    view = preview(program, card)
     image = Image.new('RGB', (960, 1280), program['primary'])
     draw = ImageDraw.Draw(image)
     ink = contrast_color(program['primary'])
@@ -99,7 +101,7 @@ def render_card(program, balance, assets, uploads, card=None):
     centered(program['business'], 320, 54)
     centered(program['name'], 385, 32)
     centered(card['name'], 475, 36)
-    centered(f"{balance} / {card['goal']} sellos · Ciclo {card.get('cycle', 1)}", 545, 35)
+    centered(f"Restantes: {view['remaining']} · Recompensas: {view['rewards']}", 545, 35)
     centered('Recompensa entregada' if card['redeemed'] else ('Recompensa disponible' if balance >= card['goal'] else program['reward']), 605, 28)
     # QR con módulos enteros y margen blanco: sin interpolación que perjudique el escaneo.
     qr = qrcode.QRCode(box_size=10, border=4, error_correction=qrcode.constants.ERROR_CORRECT_M)
@@ -107,6 +109,7 @@ def render_card(program, balance, assets, uploads, card=None):
     qr_image = qr.make_image(fill_color='black', back_color='white').convert('RGB')
     image.paste(qr_image, ((960-qr_image.width)//2, 710))
     centered('Muestra este código en el local', 1175, 23)
+    centered(f"{balance}/{card['goal']} sellos · Ciclo {card.get('cycle', 1)}", 1225, 21)
     output = io.BytesIO()
     image.save(output, 'PNG', optimize=True)
     return output.getvalue()

@@ -62,7 +62,7 @@ class WalletSync:
     def public_image(self, uri):
         if uri.startswith('https://'):
             return uri
-        base = self.config.asset_base
+        base = self.config.asset_base or (self.config.public_base if self.config.public_base.startswith('https://') else '')
         if not base:
             raise WalletError('La imagen del negocio necesita URL HTTPS pública para Google Wallet.')
         return base + uri
@@ -99,6 +99,11 @@ class WalletSync:
         program_ready = False
         try:
             logo = self.public_image(program['logo'])
+            program = dict(program)
+            if program.get('hero'):
+                program['hero'] = self.public_image(program['hero'])
+            if program.get('reward_image'):
+                program['wallet_reward_image'] = self.public_image(program['reward_image'])
             if not self.config.diagnostic(logo=logo)['ready']:
                 raise WalletError('Configuración REAL incompleta. Usa --check-wallet y revisa las imágenes públicas.')
             if force_program or p['wallet_revision'] != revision:

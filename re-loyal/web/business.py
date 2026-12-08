@@ -6,9 +6,9 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from uuid import uuid4
 
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
-from PIL import Image
+from PIL import Image, ImageOps
 
-from domain.program import PlatformError
+from domain.program import PlatformError, validate_program
 from services.card_service import qr_data
 from services.google_wallet import WalletError
 from services.platform_service import uid
@@ -67,6 +67,24 @@ def create_business_blueprint(store, sync, config):
         base = f'http://{ip}:{config.port}' if ip else (config.public_base or request.host_url.rstrip('/'))
         return base + '/p/' + b['slug']
 
+    def editor_data():
+        data = request.form.to_dict()
+        data['visible_fields'] = request.form.getlist('visible_fields')
+        labels, values = request.form.getlist('field_label'), request.form.getlist('field_value')
+        data['custom_fields'] = [{'label': label, 'value': value}
+            for label, value in zip(labels, values) if label.strip() or value.strip()]
+        return data
+
+    @bp.post('/program/preview')
+    def program_preview():
+        program = validate_program(editor_data())
+        with store.repo.read() as db:
+            for key in ('logo','hero','reward_image'):
+                if program.get(key,'').startswith('/media/') and not db.execute(
+                    'SELECT 1 FROM media WHERE filename=? AND business_id=?', (program[key][7:],tenant())).fetchone():
+                    raise PlatformError('La imagen no pertenece a tu negocio.')
+        return render_template('platform/preview.html', program=program)
+
     @bp.get('/')
     def index():
         cards = store.cards(tenant())
@@ -76,11 +94,7 @@ def create_business_blueprint(store, sync, config):
     @bp.route('/program', methods=['GET', 'POST'])
     def program():
         if request.method == 'POST':
-            data = request.form.to_dict()
-            data['visible_fields'] = request.form.getlist('visible_fields')
-            labels, values = request.form.getlist('field_label'), request.form.getlist('field_value')
-            data['custom_fields'] = [{'label': label, 'value': value}
-                                     for label, value in zip(labels, values) if label.strip() or value.strip()]
+            data = editor_data()
             store.save_program(tenant(), data)
             if request.form.get('intent') == 'publish':
                 store.publish(tenant())
@@ -92,7 +106,8 @@ def create_business_blueprint(store, sync, config):
             return redirect(url_for('business.program'), 303)
         with store.repo.read() as db:
             status = dict(db.execute('SELECT * FROM programs WHERE business_id=?', (tenant(),)).fetchone())
-        return render_template('platform/editor.html', program=store.program(tenant()), publication=status)
+        status['has_draft_changes'] = bool(status['published'] and validate_program(json.loads(status['draft'])) != validate_program(json.loads(status['published'])))
+        return render_template('platform/editor.html', program=validate_program(store.program(tenant())), publication=status)
 
     @bp.post('/publish')
     def publish():
@@ -104,6 +119,9 @@ def create_business_blueprint(store, sync, config):
 
     @bp.post('/upload')
     def upload():
+        purpose = request.form.get('purpose','logo')
+        if purpose not in ('logo','hero','reward_image'):
+            raise PlatformError('Tipo de imagen inválido.')
         upload = request.files.get('image')
         if not upload:
             raise PlatformError('Selecciona una imagen PNG/JPEG/WebP.')
@@ -116,8 +134,10 @@ def create_business_blueprint(store, sync, config):
                 with Image.open(io.BytesIO(raw)) as image:
                     if image.format not in ('PNG', 'JPEG', 'WEBP') or image.width * image.height > 10000000:
                         raise ValueError
-                    image = image.convert('RGBA')
+                    image = ImageOps.exif_transpose(image).convert('RGBA')
                     image.thumbnail((1200, 1200))
+                    if purpose == 'hero':
+                        image = ImageOps.fit(image,(1032,336),method=Image.Resampling.LANCZOS)
                     out = io.BytesIO()
                     image.save(out, 'PNG', optimize=True)
         except (OSError, ValueError, Image.DecompressionBombWarning, Image.DecompressionBombError):
@@ -249,7 +269,8 @@ def create_business_blueprint(store, sync, config):
             return render_template('platform/message_preview.html', cards=cards, header=header, body=body,
                                    blockers=campaigns.blockers, ready=sum(campaigns.eligible(c) for c in cards))
         campaign = campaigns.prepare(tenant(), g.user['id'], ids,
-                                     header, body, campaign_id=review_id)
+                                     header, body, campaign_id=review_id,
+                                     message_type=request.form.get('message_type','TEXT_AND_NOTIFY'))
         return redirect(url_for('business.message', campaign=campaign), 303)
 
     @bp.get('/customers/messages/<campaign>')
@@ -262,6 +283,17 @@ def create_business_blueprint(store, sync, config):
     def message_status(campaign):
         _, recipients = campaigns.campaign(tenant(), campaign)
         return campaigns.summary(recipients), {'Cache-Control': 'no-store'}
+
+    @bp.get('/messages')
+    def message_history():
+        try:
+            page = max(1,int(request.args.get('page',1)))
+        except ValueError:
+            page = 1
+        with store.repo.read() as db:
+            total = db.execute('SELECT COUNT(*) FROM wallet_campaigns WHERE business_id=?',(tenant(),)).fetchone()[0]
+        pages = max(1,(total+19)//20);page=min(page,pages)
+        return render_template('platform/message_history.html',campaigns=campaigns.history(tenant(),offset=(page-1)*20),page=page,pages=pages,total=total)
 
     @bp.post('/customers/messages/<campaign>/send')
     def send_message(campaign):

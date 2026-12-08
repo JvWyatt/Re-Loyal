@@ -1,6 +1,6 @@
 # RE-LOYAL
 
-> **Referencia principal:** [README de la raíz](../README.md). Para instalación, configuración y ejecución prevalece ese documento. [Resultados de consolidación 0–2](docs/consolidacion-etapas-0-2.md). La auditoría y verificaciones anteriores son antecedentes, no procedimientos alternativos de arranque.
+> **Referencia principal:** [README de la raíz](../README.md). Para instalación, configuración y ejecución prevalece ese documento. [Rediseño, Wallet y PWA](docs/redisenio-producto.md). La auditoría y verificaciones anteriores son antecedentes, no procedimientos alternativos de arranque.
 
 Plataforma de fidelización para locales: Flask/Jinja, SQLite y JavaScript sin framework. Administrador, negocio y cliente comparten una aplicación con permisos e identidad separados. Logo oficial `RL.png` servido sin modificaciones junto al nombre **RE-LOYAL**.
 
@@ -26,7 +26,7 @@ No usar estas claves públicas para desplegar. El servidor Flask es para desarro
 ## Recorrido principal
 
 1. **Administrador → Locales:** crear/editar/activar cuentas. **Gestionar local** entra en su entorno sin compartir contraseña ni cambiar el rol del administrador. Cabecera y aviso identifican el local; **Volver a locales** sale del contexto. Los formularios están ligados al local para evitar guardar datos de una pestaña anterior en otro local.
-2. **Tu tarjeta:** nombre, logo por archivo/URL/arrastre, color de fondo, recompensa y meta. **Guardar y publicar** aplica los datos actuales del formulario, no un borrador anterior. **Guardar borrador** no modifica pases. El texto web/PNG se contrasta automáticamente; Google controla el texto de Wallet.
+2. **Programa:** nombre, logo por archivo/arrastre, hero e imagen de recompensa opcionales, color de fondo, orden de filas, recompensa y meta. Sin URLs manuales. **Guardar y publicar** aplica el formulario actual. **Guardar borrador** no modifica pases. La vista previa comparte mapper REST; Google controla el renderizado final.
 3. **Información visible:** casillas para recompensa, estado, restantes, descripción y condiciones; hasta tres textos propios de detalles, en el orden de las filas. No se puede modificar el saldo, titular ni QR desde esos textos. Google decide el encuadre/posición final.
 4. **Compartir programa:** URL única, QR descargable y la misma URL para registro URI NDEF de NFC. No es Smart Tap.
 5. **Cliente → `/p/gol-dorado`:** nombre, teléfono y condiciones. Sin casilla adicional de permiso Wallet: tener el pase guardado habilita los mensajes del negocio en ese canal. Tarjeta/QR propios y código privado de recuperación. El duplicado muestra el motivo en el formulario y permite recuperar, sin crear otro registro.
@@ -75,7 +75,7 @@ No alternes GOOGLE_WALLET_MODE: desarrollo/producción usan REAL; test conserva 
 
 Se comprobó que Gol Dorado tenía un color distinto en borrador y publicado: `#BADA49` frente a `#183E37`. No era prueba de que Google ignorara la configuración. El nuevo botón guarda y publica el formulario en una operación. El API recibe y verifica **LoyaltyClass.hexBackgroundColor** y el logo; después actualiza los objetos existentes, sin cambiar IDs/QR/sellos. No se publicó automáticamente el borrador del local durante el desarrollo.
 
-Se retiraron de la interfaz las imágenes de sellos y el contraste secundario que no controlaba texto nativo Google. Nuevos PATCH limpian heroImage/imagen de recompensa antiguos para que no cubran el fondo. Los archivos y versiones históricas no se eliminan. Native Google admite más imágenes, pero esta tarjeta usa deliberadamente logo, fondo, información y QR, sin un editor de recursos que no se aprovechan.
+Las antiguas imágenes de sellos y el contraste secundario no se presentan como controles nativos. El editor actual admite logo, hero y recompensa en sus regiones oficiales; un hero no es un fondo detrás de textos. Los archivos y versiones históricas no se eliminan. Restantes y premios se proyectan en campos nativos desde el ledger existente.
 
 La clase propaga diseño general; los módulos individuales mantienen saldo/recompensa. Publicar sincroniza los pases existentes. Si hay un error externo, DB/web quedan correctas y el trabajo permanece pendiente, con reintento desde Ajustes o CLI. Google puede requerir aprobación de la clase y controla caché, disposición y propagación a dispositivos. **No hace falta volver a agregar el pase por cambiar color, logo o textos**, siempre que el mismo objeto siga válido.
 
@@ -95,7 +95,7 @@ Seleccionar todos incluye los elegibles de **todas las páginas**, con exclusion
 
 Sin el límite anterior de 50 ni lotes manuales de 10: al confirmar, se registran jobs por destinatario y el worker supervisado los procesa; la pantalla consulta su estado. Si se interrumpe, los jobs nuevos se recuperan de DB después del lease (hasta 15 minutos tras cierre forzado). Los aceptados no se repiten y los inciertos se comprueban por GET, nunca por otro POST. No hay hilos daemon de campañas. Los pendientes históricos sin job no se adoptan automáticamente.
 
-Máximo 3 avisos/pase/24 h, hasta 10 mensajes en un objeto y cuotas adicionales de Google. No se borran mensajes anteriores silenciosamente. Se muestran resultados aceptados, parciales, fallidos o inciertos. «Aceptado por Google» no significa entregado/leído/push recibido. Un resultado incierto se concilia por GET sin repetir el POST a ciegas. WhatsApp no es necesario para este canal. [Verificación de segmentación y envío](docs/verification-segmentation.md).
+Máximo 3 solicitudes de aviso/pase/24 h y cuotas adicionales Google. Los mensajes silenciosos no consumen nuestra cuota local de avisos. Se conserva un mensaje propio vigente, se retiran solo IDs acreditados de mensajes propios anteriores y se mantienen los ajenos (máximo API de diez). El historial local completo está paginado en Mensajes. «Aceptado por Google» no significa entregado/leído/push recibido; un resultado incierto se concilia por GET sin repetir POST.
 
 ### Apple Wallet
 
@@ -125,7 +125,7 @@ Teléfono + código privado recuperan la sesión; no hay SMS/OTP ficticio. Mis d
 | `PUBLIC_ASSET_BASE_URL` | Hosting HTTPS para logos subidos que Google deba descargar |
 | `LOYALTY_TEST_TOOLS` | 0 normalmente; preferir flag temporal --loyalty-tests |
 
-Las variables históricas `GOOGLE_WALLET_STAMP_*_URL` se conservan por compatibilidad, no son controles del editor nuevo. `.env`, credenciales, DB y uploads excluidos de Git. La DB piloto anterior `demo-mobile.sqlite3` se conserva intacta y separada. Esquema v4: migraciones explícitas por CLI con backup consistente antes de cada versión; las fábricas operativas no migran. WhatsApp solo dispone del contrato histórico bloqueado sin proveedor; no se añade ninguno.
+Las variables históricas `GOOGLE_WALLET_STAMP_*_URL` se conservan por compatibilidad, no son controles del editor nuevo. `.env`, credenciales, DB y uploads excluidos de Git. La DB piloto anterior `demo-mobile.sqlite3` se conserva intacta y separada. Esquema v5: migraciones explícitas por CLI con backup consistente antes de cada versión; las fábricas operativas no migran. No se añade ningún proveedor de comunicaciones.
 
 ## Validar
 

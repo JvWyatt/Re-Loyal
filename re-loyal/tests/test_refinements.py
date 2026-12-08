@@ -54,12 +54,13 @@ def test_custom_stamps_sync_same_object(setup,transport):
     oid=store.card(bid,cid)['object_id']
     store.movement(bid,cid,'stamp',aid,quantity=7,test=True)
     assert sync.sync(bid,cid)
-    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==7
+    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==0
+    assert transport.resources['loyaltyObject/'+oid]['secondaryLoyaltyPoints']['balance']['int']==1
     store.movement(bid,cid,'redeem',aid)
     store.next_test_cycle(bid,cid,aid,1)
     assert sync.sync(bid,cid)
     assert store.card(bid,cid)['object_id']==oid
-    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==0
+    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==7
     assert sum(m=='POST' and r=='loyaltyObject' for m,r,_ in transport.calls)==1
 
 
@@ -77,7 +78,7 @@ def test_migration_v1_keeps_history_and_ids(tmp_path):
     PlatformRepository(path)
     PlatformRepository(path)  # La migración no se repite.
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0]==4
+        assert db.execute('PRAGMA user_version').fetchone()[0]==5
         assert db.execute('SELECT id,stamps,object_id,cycle,wallet_consent FROM cards').fetchone()==('c',1,'123.original',1,0)
         assert db.execute('SELECT id,quantity,cycle,test,operation_key FROM movements').fetchone()==('m',1,1,0,'m')
         assert db.execute('PRAGMA foreign_key_check').fetchall()==[]

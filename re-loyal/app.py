@@ -9,10 +9,11 @@ from config import Config
 from services.google_wallet import GoogleWallet, WalletError
 from services.lan_service import detect_lan_ip, private_ipv4
 from services.runtime import build_id, serve, print_runtime, ProcessLock
-from repositories.migrations import migrate
+from repositories.migrations import migrate, CURRENT_VERSION
 from services.wallet_worker import WorkerProcess, WalletWorker
 from web import register_web
 from web.security import install_security
+from web.pwa import register_pwa
 
 
 def create_app(config=None, *, lan_ip=None, database_path=None):
@@ -31,14 +32,17 @@ def create_app(config=None, *, lan_ip=None, database_path=None):
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax', DEMO_LAN_IP=lan_ip,
                       BUILD_ID=build_id(), APP_ENV=config.environment)
     app.config['TRUSTED_HOSTS'] = ['127.0.0.1', 'localhost']
+    for origin in (config.public_base,config.asset_base):
+        if origin:
+            app.config['TRUSTED_HOSTS'].append(urlparse(origin).hostname)
     if config.public_base:
-        app.config['TRUSTED_HOSTS'].append(urlparse(config.public_base).hostname)
         app.config['SESSION_COOKIE_SECURE'] = config.public_base.startswith('https://')
     if lan_ip:
         app.config['TRUSTED_HOSTS'] = [lan_ip, '127.0.0.1', 'localhost']
     root = Path(__file__).resolve().parent
     install_security(app, config, lan_ip)
     register_web(app, config, database_path or config.database, root.parent / 'img')
+    register_pwa(app)
     return app
 
 
@@ -89,7 +93,7 @@ def main(argv=None):
         if args.migrate:
             with ProcessLock(settings.database), ProcessLock(settings.database, 'worker'):
                 backups = migrate(settings.database)
-            print(f'Base migrada a v4. Copias previas: {len(backups)}. No se llamó a Google.')
+            print(f'Base migrada a v{CURRENT_VERSION}. Copias previas: {len(backups)}. No se llamó a Google.')
             return 0
         settings.validate_runtime()
         if settings.mode == 'real':

@@ -108,6 +108,10 @@ def validate_program(data):
         result[key] = value.upper()
     for key in ('logo', 'empty', 'stamp', 'final', 'reward_image'):
         result[key] = image_url(data.get(key), required=(key == 'logo'))
+    result['hero'] = image_url(data.get('hero'))
+    result['front_layout'] = data.get('front_layout', 'balance_first')
+    if result['front_layout'] not in ('balance_first', 'holder_first'):
+        raise PlatformError('Distribución de tarjeta inválida.')
     result['visible_fields'], result['custom_fields'] = information_fields(data)
     return result
 

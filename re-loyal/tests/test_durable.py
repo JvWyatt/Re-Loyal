@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from repositories.jobs import Jobs, enqueue
-from repositories.migrations import _upgrade, migrate
+from repositories.migrations import _upgrade, migrate, CURRENT_VERSION
 from repositories.platform import PlatformRepository
 from services.wallet_worker import WalletWorker
 from tests.test_platform import platform, actor, enroll
@@ -31,14 +31,14 @@ def legacy(path, version):
             db.execute("INSERT INTO movements VALUES('m','b','c','stamp','2026-01-01','u','old',3,1,0,'op')")
 
 
-@pytest.mark.parametrize('version', [1, 2, 3])
+@pytest.mark.parametrize('version', [1, 2, 3, 4])
 def test_upgrade_preserves_identity_history_and_backup(tmp_path, version):
     path = tmp_path/'legacy.sqlite3'
     legacy(path, version)
     backups = migrate(path)
-    assert len(backups) == 4-version
+    assert len(backups) == CURRENT_VERSION-version
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 4
+        assert db.execute('PRAGMA user_version').fetchone()[0] == CURRENT_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
         assert db.execute('SELECT id,stamps,object_id,has_users,recovery_hash FROM cards').fetchone() == ('c',3,'123.card-original',1,'hash')
@@ -89,7 +89,7 @@ def test_concurrent_migrators_and_unusual_path(tmp_path):
     legacy(path, 3)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _:migrate(path), range(2)))
-    assert sum(len(result) for result in results) == 1
+    assert sum(len(result) for result in results) == CURRENT_VERSION-3
     repo = PlatformRepository(path, initialize=False)
     with repo.read() as db:
         assert db.execute('SELECT stamps FROM cards').fetchone()[0] == 3

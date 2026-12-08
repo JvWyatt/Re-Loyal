@@ -22,10 +22,11 @@ if (messageForm) {
   const selectAll = messageForm.querySelector('[data-select-all]');
   const available = Number(messageForm.dataset.available);
   const storageKey = 'reloyal-wallet-selection-v2';
-  let state = {key:messageForm.dataset.selectionKey, all:false, ids:[], excluded:[], blocked:[], header:'', body:''};
+  let state = {key:messageForm.dataset.selectionKey, all:false, ids:[], excluded:[], blocked:[], header:'', body:'',message_type:'TEXT_AND_NOTIFY'};
   try { const saved = JSON.parse(sessionStorage.getItem(storageKey)); if (saved?.key === state.key) state = saved; } catch (_) { /* El almacenamiento no es requisito para seleccionar en esta página. */ }
   messageForm.elements.header.value = state.header;
   messageForm.elements.body.value = state.body;
+  messageForm.elements.message_type.value = state.message_type || 'TEXT_AND_NOTIFY';
   const save = () => { try { sessionStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {} };
   const updateSelected = () => {
     const selected = state.all ? available-state.excluded.length+state.ids.length : state.ids.length;
@@ -58,7 +59,7 @@ if (messageForm) {
   if (selectAll) selectAll.addEventListener('change', () => { state.all=selectAll.checked; state.ids=[]; state.excluded=[]; state.blocked=[]; updateSelected(); });
   clearRecipientSelection = () => { state.all=false; state.ids=[]; state.excluded=[]; state.blocked=[]; updateSelected(); };
   messageForm.querySelector('[data-deselect-all]').addEventListener('click', clearRecipientSelection);
-  messageForm.addEventListener('input', () => { state.header=messageForm.elements.header.value; state.body=messageForm.elements.body.value; save(); });
+  messageForm.addEventListener('input', () => { state.header=messageForm.elements.header.value; state.body=messageForm.elements.body.value; state.message_type=messageForm.elements.message_type.value; save(); });
   messageForm.addEventListener('submit', () => updateSelected());
   updateSelected();
 }
@@ -96,40 +97,54 @@ if (campaignStatus) {
 }
 const editor = document.querySelector('#program-editor');
 if (editor) {
-  const preview = document.querySelector('#card-preview');
-  const value = key => editor.elements.namedItem(key).value;
+  const container = document.querySelector('[data-preview-container]');
+  const previewStatus = document.querySelector('[data-preview-status]');
+  let timer, controller, dirty = false, uploading = 0;
   const update = () => {
-    for (const key of ['business','name','reward','goal']) preview.querySelector(`[data-preview="${key}"]`).textContent = value(key);
-    preview.style.setProperty('--card-bg', value('primary'));
-    const rgb = value('primary').slice(1).match(/../g).map(v => parseInt(v,16)/255);
-    const linear = rgb.map(v => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4);
-    const light = linear.reduce((sum,v,i) => sum + v*[.2126,.7152,.0722][i],0);
-    preview.style.setProperty('--card-ink', 1.05/(light+.05) >= (light+.05)/.05 ? '#FFFFFF' : '#000000');
-    preview.querySelector('[data-preview="logo"]').src = value('logo');
+    dirty = true; clearTimeout(timer); controller?.abort();
+    previewStatus.textContent = 'Cambios sin guardar.';
+    timer = setTimeout(async () => {
+      if (!editor.checkValidity()) { previewStatus.textContent = 'Completa los campos obligatorios para actualizar la vista previa.'; return; }
+      controller = new AbortController();
+      try {
+        const response = await fetch('/business/program/preview', {method:'POST', body:new FormData(editor), signal:controller.signal,cache:'no-store'});
+        if (!response.ok) throw new Error();
+        container.innerHTML = await response.text();
+        previewStatus.textContent = 'Vista previa actualizada · Cambios sin guardar.';
+      } catch (error) { if (error.name !== 'AbortError') previewStatus.textContent = 'No se pudo actualizar la vista previa. Tus cambios siguen en el formulario.'; }
+    },350);
   };
   editor.addEventListener('input', update);
-  const uploadImage = async file => {
+  editor.addEventListener('submit', event => { if(uploading || !navigator.onLine) { event.preventDefault(); return; } dirty = false; });
+  window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
+  const uploadImage = async (file,key) => {
     const status = document.querySelector('#upload-status');
     if (!file || file.size > 5*1024*1024) { status.textContent = 'Elige una imagen de hasta 5 MB.'; return; }
-    status.textContent = 'Subiendo logo…';
-    const data = new FormData(); data.set('csrf', editor.elements.csrf.value); data.set('image', file);
+    status.textContent = 'Preparando y guardando imagen…'; uploading++;
+    editor.querySelectorAll('button[name=intent]').forEach(button => button.disabled = true);
+    const data = new FormData(); data.set('csrf', editor.elements.csrf.value); data.set('image', file);data.set('purpose',key);
     if (businessContext) data.set('business_context', businessContext);
     try {
       const response = await fetch('/business/upload', {method:'POST', body:data, headers:{Accept:'application/json'}});
       if (!response.ok) throw new Error('No se pudo subir. Usa PNG/JPEG/WebP de hasta 5 MB.');
-      const body = await response.json(); editor.elements.logo.value = body.url;
-      status.textContent = 'Logo listo. Guarda y publica para actualizar las tarjetas.'; update();
+      const body = await response.json(); editor.elements.namedItem(key).value = body.url;
+      const thumbnail=editor.querySelector(`[data-upload-preview="${key}"]`);thumbnail.src=body.url;thumbnail.hidden=false;
+      status.textContent = 'Imagen lista. Guarda y publica para actualizar las tarjetas.'; update();
     } catch (error) { status.textContent = error.message; }
+    finally { uploading--; if(!uploading) editor.querySelectorAll('button[name=intent]').forEach(button => button.disabled = false); }
   };
-  editor.querySelector('[data-upload=logo]').addEventListener('change', event => uploadImage(event.target.files[0]));
-  const drop = document.querySelector('[data-logo-drop]');
-  drop.addEventListener('dragover', event => { event.preventDefault(); drop.classList.add('dragging'); });
-  drop.addEventListener('dragleave', () => drop.classList.remove('dragging'));
-  drop.addEventListener('drop', event => { event.preventDefault(); drop.classList.remove('dragging'); uploadImage(event.dataTransfer.files[0]); });
-  editor.querySelectorAll('[data-field-up]').forEach(button => button.addEventListener('click', () => {
-    const row = button.closest('.custom-field'); if (row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling);
+  editor.querySelectorAll('[data-upload]').forEach(input => input.addEventListener('change', event => uploadImage(event.target.files[0],input.dataset.upload)));
+  editor.querySelectorAll('[data-image-drop]').forEach(drop => {
+    drop.addEventListener('dragover', event => { event.preventDefault(); drop.classList.add('dragging'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('dragging'));
+    drop.addEventListener('drop', event => { event.preventDefault(); drop.classList.remove('dragging'); uploadImage(event.dataTransfer.files[0],drop.dataset.imageDrop); });
+  });
+  editor.querySelectorAll('[data-remove-image]').forEach(button => button.addEventListener('click', () => {
+    const key=button.dataset.removeImage;editor.elements.namedItem(key).value='';editor.querySelector(`[data-upload-preview="${key}"]`).hidden=true;update();
   }));
-  update();
+  editor.querySelectorAll('[data-field-up]').forEach(button => button.addEventListener('click', () => {
+    const row = button.closest('.custom-field'); if (row.previousElementSibling) {row.parentNode.insertBefore(row, row.previousElementSibling);update();}
+  }));
 }
 // Cámara/foto: decodificación local, sin subir imágenes del cliente al servidor.
 const scan = document.querySelector('[data-scan]');
@@ -204,4 +219,43 @@ if (scan) {
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
   window.addEventListener('pagehide', stop);
+}
+
+// Instalación y conexión: nunca encolar sellos/canjes en el dispositivo.
+let installPrompt;
+const installButtons = document.querySelectorAll('[data-install]');
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();installPrompt=event;installButtons.forEach(button=>button.hidden=false);
+});
+installButtons.forEach(button=>button.addEventListener('click', async()=>{
+  if(!installPrompt)return;await installPrompt.prompt();installPrompt=null;installButtons.forEach(item=>item.hidden=true);
+}));
+const networkStatus = document.querySelector('[data-network-status]');
+const updateNetwork = () => { if(networkStatus) networkStatus.hidden=navigator.onLine; };
+window.addEventListener('online',updateNetwork);window.addEventListener('offline',updateNetwork);updateNetwork();
+document.querySelectorAll('form[method=post]').forEach(form=>form.addEventListener('submit',event=>{
+  if(event.defaultPrevented)return;
+  if(!navigator.onLine || form.dataset.submitting==='yes') {event.preventDefault();updateNetwork();return;}
+  form.dataset.submitting='yes';form.setAttribute('aria-busy','true');
+}));
+window.addEventListener('pageshow',()=>document.querySelectorAll('form[data-submitting]').forEach(form=>{delete form.dataset.submitting;form.removeAttribute('aria-busy');}));
+if('serviceWorker' in navigator && window.isSecureContext) {
+  if(document.body.dataset.environment==='production') {
+    navigator.serviceWorker.register('/service-worker.js',{updateViaCache:'none'}).then(registration=>{
+      let activatingUpdate=false, offeredUpdate=false;
+      const offer = () => {
+        if(!registration.waiting || !navigator.serviceWorker.controller || offeredUpdate)return;
+        offeredUpdate=true;
+        const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='Nueva versión disponible · Actualizar';
+        button.addEventListener('click',()=>{activatingUpdate=true;registration.waiting?.postMessage('ACTIVATE_UPDATE');});document.querySelector('footer')?.append(button);
+      };
+      registration.addEventListener('updatefound',()=>registration.installing?.addEventListener('statechange',offer));offer();
+      navigator.serviceWorker.addEventListener('controllerchange',()=>{if(activatingUpdate)location.reload();});
+    }).catch(()=>{});
+  } else {
+    navigator.serviceWorker.getRegistrations().then(registrations=>Promise.all(registrations.filter(registration=>
+      [registration.active,registration.waiting,registration.installing].some(worker=>worker && new URL(worker.scriptURL).pathname==='/service-worker.js'))
+      .map(registration=>registration.unregister()))).catch(()=>{});
+    if('caches' in window)caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('reloyal-public-')).map(key=>caches.delete(key)))).catch(()=>{});
+  }
 }

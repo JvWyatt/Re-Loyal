@@ -1,6 +1,6 @@
 {% extends 'platform/base.html' %}
 {% block content %}
-<div class="heading"><div><h1>Clientes</h1><p class="muted">Encuentra a quién ayudar a dar el próximo paso.</p></div><a class="button" href="/business/scan">Dar sellos</a></div>
+<div class="heading"><div><span class="eyebrow">PERSONAS QUE VUELVEN</span><h1>Tu comunidad</h1><p class="muted">Cada tarjeta tiene una historia. Ayúdala a dar el próximo paso.</p></div><a class="button secondary" href="/business/messages">Historial de mensajes →</a></div>
 <section class="panel">
   <p><strong>Total de sellos del programa: {{ goal }}</strong></p>
   {% if not published %}<p class="hint">El programa todavía no está publicado. Se muestra la meta del borrador; no hay tarjetas activas hasta publicarlo.</p>{% endif %}
@@ -29,7 +29,7 @@
   </tbody></table></div>
   {% if pages>1 %}<nav class="heading" aria-label="Páginas de clientes">{% if page>1 %}<a href="{{ links[page-1] }}" data-customer-page>Anterior</a>{% endif %}<span>Página {{ page }} de {{ pages }}</span>{% if page<pages %}<a href="{{ links[page+1] }}" data-customer-page>Siguiente</a>{% endif %}</nav>{% endif %}</section>
   <details class="panel" data-composer><summary>Enviar un mensaje por Google Wallet</summary>
-    <div class="message-composer"><label>Título<input name="header" maxlength="28" required></label><label>Mensaje<textarea name="body" maxlength="160" required></textarea></label><p class="hint">Destinatarios: pases guardados. Máximo 3 avisos por pase en 24 h y 10 mensajes en el pase. Google controla la notificación; aceptación no confirma recepción.</p><button data-review-message disabled>Revisar antes de enviar →</button></div>
+    <div class="message-composer"><label>Título<input name="header" maxlength="28" required></label><label>Mensaje<textarea name="body" maxlength="160" required></textarea></label><label>Cómo comunicarlo<select name="message_type"><option value="TEXT_AND_NOTIFY">Mensaje en la tarjeta + solicitar notificación</option><option value="TEXT">Solo mensaje en la tarjeta, sin notificación</option></select></label><p class="hint">Destinatarios: pases guardados. Máximo 3 solicitudes de aviso por pase en 24 h. Mantenemos un único mensaje propio vigente y el historial aquí. Los mensajes ajenos no se eliminan. Google controla el aviso; aceptación no confirma recepción.</p><button data-review-message disabled>Revisar antes de enviar →</button></div>
     <p class="hint">No se exige una casilla adicional de permiso Wallet. Los avisos dependen de Google y de los ajustes del teléfono. WhatsApp y Apple Wallet no están integrados.</p>
   </details>
 </form>
