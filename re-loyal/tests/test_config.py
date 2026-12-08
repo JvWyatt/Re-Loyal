@@ -4,9 +4,9 @@ from urllib.parse import urlparse
 from tests.helpers import IMAGE_VARIABLES, gol_dorado_image_env
 
 
-def test_defaults_are_demo():
+def test_injected_test_config_has_no_external_transport_by_default():
     config = Config({})
-    assert config.mode == 'demo'
+    assert config.mode == 'demo' and config.environment == 'test'
     assert not config.diagnostic()['ready']
 
 
@@ -56,7 +56,7 @@ def test_dotenv_loaded_from_project(tmp_path, monkeypatch):
     config = Config()
     assert config.issuer == '3388000000023206440'
     assert config.credentials_file == tmp_path / 'credentials/original.json'
-    assert config.mode == 'demo'
+    assert config.mode == 'real' and config.environment == 'development'
 
 
 def test_environment_takes_precedence(tmp_path, monkeypatch):

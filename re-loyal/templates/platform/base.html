@@ -6,8 +6,8 @@
   <meta name="business-context" content="{{ managed_business.id if managed_business else '' }}">
   <title>{% block title %}RE-LOYAL · Fidelización{% endblock %}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static',filename='images/RL.png') }}">
-  <link rel="stylesheet" href="{{ url_for('static',filename='css/platform.css') }}">
-  <script defer src="{{ url_for('static',filename='js/platform.js') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/platform.css',v=build) }}">
+  <script defer src="{{ url_for('static',filename='js/platform.js',v=build) }}"></script>
 </head>
 {% set management = user and not request.path.startswith('/p/') %}
 <body class="{{ 'workspace' if management }}">
@@ -40,7 +40,7 @@
     {% if mode=='demo' or test_tools %}<div class="environment">{{ 'Pruebas locales · sin emisión Wallet' if mode=='demo' else 'Herramientas de pruebas habilitadas · Wallet REAL' }}</div>{% endif %}
     {% for message in get_flashed_messages() %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
     {% block content %}{% endblock %}
-    <footer>RE-LOYAL · Fidelización digital</footer>
+    <footer>RE-LOYAL · Fidelización digital · Versión {{ build }}</footer>
   </main>
 </body>
 </html>

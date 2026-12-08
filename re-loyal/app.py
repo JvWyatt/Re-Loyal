@@ -8,18 +8,26 @@ from flask import Flask
 from config import Config
 from services.google_wallet import GoogleWallet, WalletError
 from services.lan_service import detect_lan_ip, private_ipv4
+from services.runtime import build_id, serve, print_runtime
 from web import register_web
 from web.security import install_security
 
 
 def create_app(config=None, *, lan_ip=None, database_path=None):
     config = config or Config()
+    if database_path is not None:
+        config.database = Path(database_path)
+        config.secret_file = config.database.parent / 'session.key'
+    config.ensure_session_key()
+    if config.environment == 'production':
+        config.validate_runtime()
     if lan_ip and (config.mode != 'demo' or not private_ipv4(lan_ip)):
         raise ValueError('Pruebas LAN bloqueadas: requieren GOOGLE_WALLET_MODE=demo y una IPv4 privada.')
     app = Flask(__name__)
     # Lax conserva el acceso al volver desde QR/Wallet; todos los POST siguen con CSRF.
     app.config.update(SECRET_KEY=config.secret, MAX_CONTENT_LENGTH=6 * 1024 * 1024,
-                      SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax', DEMO_LAN_IP=lan_ip)
+                      SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax', DEMO_LAN_IP=lan_ip,
+                      BUILD_ID=build_id(), APP_ENV=config.environment)
     app.config['TRUSTED_HOSTS'] = ['127.0.0.1', 'localhost']
     if config.public_base:
         app.config['TRUSTED_HOSTS'].append(urlparse(config.public_base).hostname)
@@ -41,6 +49,7 @@ def main(argv=None):
                        help='Pruebas móviles en Wi-Fi privada; exige DEMO. Nunca emite tarjetas.')
     mode.add_argument('--seed-demo', action='store_true', help='Crea cuentas ficticias explícitamente; no sobrescribe datos.')
     mode.add_argument('--sync-wallet', action='store_true', help='Procesa hasta 25 tarjetas pendientes de sincronización REAL.')
+    mode.add_argument('--check-config', action='store_true', help='Valida configuración y muestra versión sin arrancar ni llamar a Google.')
     parser.add_argument('--lan-ip', help='IPv4 privada de la computadora si la detección elige otra interfaz.')
     parser.add_argument('--port', type=int, help='Puerto temporal; no modifica .env.')
     parser.add_argument('--loyalty-tests', action='store_true',
@@ -73,6 +82,13 @@ def main(argv=None):
             print('RE-LOYAL: credenciales cargadas; OAuth y consulta de LoyaltyClass correctos. '
                   'No se crearon recursos ni se verificó el guardado de tarjetas.')
             return 0
+        settings.validate_runtime()
+        if settings.mode == 'real':
+            GoogleWallet(settings).load_credentials()
+        if args.check_config:
+            print_runtime(settings, build_id())
+            print('Solo diagnóstico local: no se iniciaron servicios ni se llamó a Google.')
+            return 0
         if args.seed_demo or args.sync_wallet:
             app = create_app(settings)
             if args.seed_demo:
@@ -84,7 +100,6 @@ def main(argv=None):
     except (ValueError, WalletError) as exc:
         print(str(exc))
         return 1
-    print(f'RE-LOYAL · http://127.0.0.1:{settings.port} · modo {settings.mode.upper()}')
     if lan_ip:
         print('PRUEBA LAN · SOLO DATOS FICTICIOS · HTTP sin cifrado · sin Google Wallet')
         print(f'Teléfono / QR público: http://{lan_ip}:{settings.port}/p/gol-dorado')
@@ -94,8 +109,12 @@ def main(argv=None):
             print(f'NEGOCIOS EN WI-FI habilitados: http://{lan_ip}:{settings.port}/login · solo datos ficticios')
             print('Cámara en vivo requiere HTTPS/localhost. En HTTP puedes usar foto del QR o código manual.')
         print('Si la IP pertenece a VPN/otra interfaz, reinicia con --lan-ip IP_DE_TU_WIFI. Detener: Ctrl+C.')
-    create_app(settings, lan_ip=lan_ip).run(
-        host='0.0.0.0' if lan_ip else '127.0.0.1', port=settings.port, debug=False)
+    try:
+        serve(settings, lambda: create_app(settings, lan_ip=lan_ip),
+              host='0.0.0.0' if lan_ip else '127.0.0.1')
+    except ValueError as exc:
+        print(str(exc))
+        return 1
     return 0
 
 

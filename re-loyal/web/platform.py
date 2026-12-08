@@ -69,7 +69,16 @@ def register_platform(app, config, db_path, asset_dir):
                 'managed_business': managed, 'test_tools': config.test_tools,
                 'contrast': contrast_color,
                 'public_art': bool(config.asset_base),
-                'admin_managing': admin_managing}
+                'admin_managing': admin_managing, 'build': app.config['BUILD_ID']}
+
+    @app.get('/healthz')
+    def health():
+        return {'status': 'ok', 'build': app.config['BUILD_ID']}
+
+    @app.after_request
+    def version_header(response):
+        response.headers['X-RELOYAL-Build'] = app.config['BUILD_ID']
+        return response
 
     @app.errorhandler(PlatformError)
     @app.errorhandler(FormSecurityError)
