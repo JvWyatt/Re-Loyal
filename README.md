@@ -158,6 +158,7 @@ No se despliega un dominio ni se abre un túnel automáticamente. Si Google no p
 - [Diagnóstico integral, inventario y plan de consolidación](re-loyal/docs/auditoria-consolidacion.md).
 - [Resultados y comprobación personal de etapas 0–2](re-loyal/docs/consolidacion-etapas-0-2.md).
 - [Rediseño visual, editor, mensajes e instalación PWA](re-loyal/docs/redisenio-producto.md).
+- [Propuesta pendiente: promociones renovables, editor compacto y notificaciones](re-loyal/docs/propuestas/2026-12-08-programas-editor-notificaciones.md). Es análisis, no funcionalidad ya implementada.
 - [Decisiones arquitectónicas](re-loyal/docs/adr/).
 - [Referencia Wallet proporcionada](documentacion/Google-Wallet.md).
 - [Referencia de diseño web proporcionada](documentacion/Diseno-Web.md).
