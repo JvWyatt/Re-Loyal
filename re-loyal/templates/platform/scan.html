@@ -1,10 +1,11 @@
 {% extends 'platform/base.html' %}
 {% block content %}
+{% from 'platform/components.html' import icon %}
 <script defer src="{{ url_for('static',filename='vendor/zxing/zxing-browser.min.js') }}"></script>
-<div class="heading"><div><h1>Dar sellos</h1><p class="muted">Busca la tarjeta de tu cliente.</p></div><a href="/business/customers">Ver clientes</a></div>
+<div class="heading"><h1>Sellos</h1></div>
 <section class="panel">
-  <form method="get" class="search"><label for="code">Código de tarjeta</label><input id="code" name="code" value="{{ code }}" placeholder="Escanea o pega el código" required><button>Buscar</button><button class="secondary" type="button" data-scan>Usar cámara</button></form>
-  <video id="scanner" muted playsinline hidden></video><button type="button" class="secondary" data-scan-stop hidden>Detener cámara</button><label class="qr-photo">Leer una foto del QR<input type="file" accept="image/*" capture="environment" data-qr-photo></label><p id="scan-status" class="hint" role="status">La cámara en vivo necesita HTTPS o localhost. También puedes usar una foto o introducir el código.</p>
+  <form method="get" class="search"><label for="code">Código de tarjeta</label><input id="code" name="code" value="{{ code }}" placeholder="Escanea o pega el código" required><button class="icon-action" aria-label="Buscar tarjeta" title="Buscar tarjeta">{{ icon('search') }}<span class="action-label">Buscar</span></button><button class="secondary icon-action" type="button" data-scan aria-label="Usar cámara" title="Usar cámara">{{ icon('camera') }}<span class="action-label">Usar cámara</span></button></form>
+  <video id="scanner" muted playsinline hidden></video><button type="button" class="secondary" data-scan-stop hidden>Detener cámara</button><label class="qr-photo">{{ icon('image') }} Leer una foto del QR<input type="file" accept="image/*" capture="environment" data-qr-photo></label><p id="scan-status" class="hint" role="status"></p>
 </section>
 {% if card %}
 <section class="panel">

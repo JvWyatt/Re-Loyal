@@ -38,7 +38,7 @@ if (messageForm) {
     const review = messageForm.querySelector('[data-review-message]');
     if (review) review.disabled = selected < 1;
     const ready = selected-blocked;
-    messageForm.querySelector('[data-selection-readiness]').textContent = selected ? `${ready} listos para enviar · ${blocked} necesitan completar requisitos. Puedes revisar el mensaje antes de enviar. ${messageForm.dataset.real !== 'yes' ? 'El envío real está desactivado en DEMO.' : ''}` : 'Marca las casillas para elegir destinatarios.';
+    messageForm.querySelector('[data-selection-readiness]').textContent = selected ? `${ready} con pase guardado${blocked ? ` · ${blocked} sin guardado confirmado` : ''}` : 'Selecciona destinatarios para redactar.';
     if (selectAll) { selectAll.checked = ready > 0 && ready === available; selectAll.indeterminate = ready > 0 && !selectAll.checked; }
     messageForm.elements.selection_mode.value = state.all ? 'all' : 'explicit';
     const inputs = messageForm.querySelector('[data-selection-inputs]'); inputs.replaceChildren();

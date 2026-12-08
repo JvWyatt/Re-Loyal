@@ -88,8 +88,14 @@ def create_business_blueprint(store, sync, config):
     @bp.get('/')
     def index():
         cards = store.cards(tenant())
-        return render_template('platform/dashboard.html', cards=cards, business=store.business(tenant()),
-                               program=store.program(tenant()), totals=store.totals(tenant()))
+        # Agregados de presentación: no cambian el saldo ni las reglas del programa.
+        active = [card for card in cards if not card['redeemed']]
+        pulse = dict(total=len(cards), active=len(active),
+                     ready=sum(card['stamps'] >= card['goal'] for card in active),
+                     near=sum(card['goal']-card['stamps'] == 1 for card in active),
+                     completed=sum(bool(card['redeemed']) for card in cards),
+                     progress=round(100*sum(min(card['stamps']/card['goal'],1) for card in active)/len(active)) if active else 0)
+        return render_template('platform/dashboard.html', pulse=pulse, business=store.business(tenant()))
 
     @bp.route('/program', methods=['GET', 'POST'])
     def program():

@@ -2,8 +2,9 @@
 
 ## Entregado
 
-1. AppShell Mobile First con barra inferior y navegación lateral adaptativa; cuenta
-   separada. Inicio nuevo con acción de visita, métricas, últimas altas y programa.
+1. AppShell Mobile First con barra inferior por iconos y navegación lateral adaptativa;
+   perfil accesible únicamente desde el logo del negocio. Inicio es un pulso agregado
+   de avance/recompensas, sin duplicar la lista de clientes ni el programa.
    Administración, clientes, escáner, QR y perfil comparten componentes/tokens.
 2. Editor por secciones, logo por archivo/arrastre, hero e imagen de recompensa
    opcionales, fondo, dos órdenes de filas y detalles. No se escriben URLs ni JSON.
@@ -49,16 +50,19 @@ sirviendo plantillas del proceso anterior.
 
 ## Comprobar personalmente
 
-- Inicio: tarjeta verde «¿Quién vuelve hoy?», métricas y últimas incorporaciones.
-- Móvil: Inicio/Clientes/Sellos/Programa/Más abajo. Escritorio: mismos destinos al
-  lado. «Mi cuenta» contiene cierre de sesión, no otro menú principal.
+- Inicio: anillo de avance medio y distribución de tarjetas próximas a recompensa,
+  listas para canjear y con ciclo cerrado. Son agregados de las tarjetas actuales,
+  no una tendencia inventada ni un total histórico de canjes. Sin tarjetas activas,
+  no se presenta un porcentaje engañoso.
+- Móvil: iconos Inicio/Clientes/Sellos/Programa/Compartir abajo, con nombres accesibles.
+  Escritorio: los mismos destinos con etiquetas. El avatar del negocio abre su perfil.
 - Programa: sube una imagen, cambia color y orden; la vista previa debe reflejar
   los cambios. Guarda borrador sin afectar pases; publicar sí solicita actualización.
 - Con recursos autorizados de desarrollo, comprueba en Wallet el mismo QR/ID,
   restantes y premios antes/después de sello, canje y siguiente ciclo.
 - Clientes: selecciona pases guardados, revisa mensaje y elige con/sin aviso. El
   historial permanece aunque el pase conserve solo el último mensaje propio.
-- Más: acceso al QR, instrucciones de instalación y estado Wallet. En HTTPS, instala
+- Compartir: QR, enlace y NFC. Perfil → Conexión e instalación: estado Wallet y PWA. En HTTPS, instala
   desde el navegador cuando lo permita. Offline no registra ni reintenta movimientos.
 
 ## Validación
@@ -70,7 +74,8 @@ sirviendo plantillas del proceso anterior.
   1440 CSS px, sin desbordamiento horizontal, sin imágenes rotas ni excepciones JS.
   Incluye Inicio, Clientes, Programa, Sellos, Más y Compartir. Vista previa viva
   comprobada al cambiar el nombre sin guardar. No equivale a prueba en Android/iOS.
-- Regresión completa final: **232 correctas, 1 integración real excluida**, 125,02 s.
+- Regresión completa tras el ajuste de densidad: **237 correctas, 1 integración real
+  excluida**, 156,12 s (232 antes del ajuste).
 - Comprobación posterior de producto/runtime/config/CLI: **46 correctas**, 13,34 s.
 - Sintaxis JavaScript (`node --check`) y `git diff --check`: correctas.
 - Migración privada v3→v5 sobre copia del respaldo: todas las columnas históricas
@@ -100,6 +105,23 @@ autorizados. No se consumieron cuotas ni se enviaron campañas reales.
 Sin Apple, nuevos proveedores, email de cliente, retención destructiva de archivos
 históricos ni despliegue comercial automático. Se conserva el adaptador histórico
 probado hasta trasladar su cobertura; no constituye otra app expuesta.
+
+## Ajuste de densidad solicitado el 8/12
+
+Sin cambiar saldos, permisos, migraciones ni sincronización:
+
+- Cada destino conserva su tarea. Se retiran eslóganes, accesos cruzados repetidos,
+  historial duplicado en Clientes y tarjetas vacías de «todo en orden».
+- Inicio no muestra nombres, filas de clientes, datos del programa ni otro menú.
+- Logo del negocio como único control de perfil, sin icono de usuario adicional ni
+  nombre repetido en la cabecera. Email una vez en el perfil.
+- Acciones móviles por icono con aria-label/title, foco y áreas de 48 px. Se mantienen
+  explícitas las confirmaciones de sello, canje y eliminación por seguridad.
+- Ayudas de filtros y de instalación plegadas en su sección; advertencias de fallo,
+  dominio pendiente, contexto administrador y estado offline permanecen visibles.
+- Capturas renovadas; cinco pruebas nuevas comprueban estas restricciones. Se
+  conservan los filtros, la revisión de mensajes y sus garantías de elegibilidad.
+  Se retiran también los estilos del antiguo inicio que ya no tiene referencias.
 
 ## Archivos principales
 

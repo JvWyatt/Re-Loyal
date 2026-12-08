@@ -145,7 +145,7 @@ Continúan pendientes el despliegue WSGI/TLS y dominio público, bootstrap segur
 
 ## Interfaz, Wallet y PWA
 
-- Navegación inferior móvil y lateral en escritorio: Inicio, Clientes, Sellos, Programa y Más. Cuenta separada; inicio centrado en actividad, no en repetir el menú.
+- Navegación inferior por iconos en móvil y lateral con etiquetas en escritorio: Inicio, Clientes, Sellos, Programa y Compartir. El logo del negocio abre el perfil; conexión e instalación quedan allí. Inicio muestra un pulso agregado, sin repetir clientes, editor ni menú.
 - Editor por secciones: logo, hero e imagen de recompensa por archivo/arrastre, fondo, orden de filas y detalles. La vista previa se genera desde el mismo mapper que Google; no ofrece posicionamiento HTML libre ni URLs manuales.
 - Restantes y premios disponibles usan campos nativos; sellos, historial, IDs y QR no cambian. Las actualizaciones normales son silenciosas.
 - Mensajes TEXT o TEXT_AND_NOTIFY: un mensaje propio vigente en el pase, mensajes ajenos intactos, historial administrativo paginado en `/business/messages`. Solo pase guardado determina elegibilidad. Un aviso solicitado no prueba recepción.

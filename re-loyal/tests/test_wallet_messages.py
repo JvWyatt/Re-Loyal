@@ -437,7 +437,8 @@ def test_wallet_filter_http_selection_and_profile_no_longer_ask_permission(setup
     app=create_app(store.config,database_path=store.repo.path);app.testing=True
     client=app.test_client();login(client)
     html=client.get('/business/customers?wallet=saved').get_data(as_text=True)
-    assert 'name="wallet"' in html and 'Guardada · lista para mensajes' in html
+    assert 'name="wallet"' in html and 'Pase guardado' in html
+    assert 'value="'+cid+'" data-eligible="yes"' in html
     assert 'value="'+other+'" data-eligible' not in html
     token=token_from(client,'/business/customers?wallet=saved')
     assert post(client,'/business/customers/messages/review',{'selection_token':token,'cards':[other],

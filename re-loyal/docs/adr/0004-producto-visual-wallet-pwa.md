@@ -6,9 +6,11 @@ Estado: autorizado por el propietario tras validar etapas 0–2; implementado.
 
 - Conservar Flask/Jinja y una aplicación. AppShell compartido, tokens CSS y SVG
   locales reutilizables; no introducir un framework/frontend independiente.
-- Una navegación de cinco destinos: Inicio, Clientes, Sellos, Programa y Más.
-  Inferior en teléfonos; lateral desde 840 px. Cuenta y salida separadas.
-  Inicio muestra actividad/datos reales y una acción principal, no otro menú.
+- Una navegación de cinco destinos: Inicio, Clientes, Sellos, Programa y Compartir
+  (ajuste solicitado el 8/12: sustituye Más). Iconos con nombres accesibles en
+  teléfonos, etiquetas visibles en lateral desde 840 px. Solo el logo del negocio
+  abre el perfil; conexión/instalación y salida se encuentran desde ese perfil.
+  Inicio ofrece una visualización agregada, no otra lista de clientes ni editor.
 - Mantener marca PNG canónica intacta, fondo claro, verde profundo y acento lima.
   No descargar fuentes, iconos o scripts desde CDNs. Respetar teclado, foco,
   targets de 48 px en controles, safe areas y preferencias de movimiento.

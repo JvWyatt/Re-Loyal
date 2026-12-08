@@ -21,26 +21,19 @@
     <div class="header-brand">
       <a class="brand" href="/"><img class="platform-logo" src="{{ url_for('static',filename='images/RL.png') }}" alt="" width="44" height="44"><span>RE-LOYAL</span></a>
     </div>
-    {% if management and managed_business %}
-    <div class="business-identity"><img src="{{ managed_business.logo }}" alt="" width="38" height="38"><span>{{ managed_business.name }}</span></div>
-    {% elif management %}<span class="header-label">Administración de locales</span>{% endif %}
-    {% if management %}<button type="button" class="account-toggle secondary" data-menu-open aria-controls="navigation-menu" aria-expanded="false" aria-label="Abrir cuenta y opciones">{{ icon('account') }}<span class="desktop-only">Mi cuenta</span></button>{% endif %}
+    {% if management %}<button type="button" class="account-toggle {{ 'business-avatar' if managed_business else 'secondary' }}" data-menu-open aria-controls="navigation-menu" aria-expanded="false" aria-label="{{ 'Perfil de ' ~ managed_business.name if managed_business else 'Perfil de administrador' }}" title="Perfil">{% if managed_business %}<img src="{{ managed_business.logo }}" alt="" width="44" height="44">{% else %}{{ icon('account') }}{% endif %}</button>{% endif %}
   </header>
   {% if management %}
   <nav class="app-navigation" aria-label="Navegación principal">
-    <span class="nav-caption">TU ESPACIO</span>
-    {% set destinations=[('/admin/','Locales','people')] if user.role=='admin' and not admin_managing else [('/business/','Inicio','home'),('/business/customers','Clientes','people'),('/business/scan','Sellos','scan'),('/business/program','Programa','card'),('/business/settings','Más','settings')] %}
-    {% for path,label,symbol in destinations %}<a href="{{ path }}" class="{{ 'scan-destination' if symbol=='scan' }}" {% if request.path==path or (path!='/business/' and request.path.startswith(path+'/')) %}aria-current="page"{% endif %}>{{ icon(symbol) }}<span>{{ label }}</span></a>{% endfor %}
-    <div class="nav-footnote"><span class="status-dot"></span>Tu negocio, conectado.<small>Una visita. Muchas razones para volver.</small></div>
+    {% set destinations=[('/admin/','Locales','people')] if user.role=='admin' and not admin_managing else [('/business/','Inicio','home'),('/business/customers','Clientes','people'),('/business/scan','Sellos','scan'),('/business/program','Programa','card'),('/business/qr','Compartir','share')] %}
+    {% for path,label,symbol in destinations %}<a href="{{ path }}" class="{{ 'scan-destination' if symbol=='scan' }}" aria-label="{{ label }}" title="{{ label }}" {% if request.path==path or (path!='/business/' and request.path.startswith(path+'/')) or (path=='/business/customers' and request.path=='/business/messages') %}aria-current="page"{% endif %}>{{ icon(symbol) }}<span class="nav-label">{{ label }}</span></a>{% endfor %}
   </nav>
   <dialog class="menu-drawer" id="navigation-menu" aria-labelledby="menu-title">
-    <div class="heading"><h2 id="menu-title">Tu cuenta</h2><button type="button" class="quiet" data-menu-close aria-label="Cerrar menú">Cerrar ×</button></div>
+    <div class="heading"><h2 id="menu-title">Perfil</h2><button type="button" class="quiet icon-action" data-menu-close aria-label="Cerrar perfil" title="Cerrar">{{ icon('close') }}</button></div>
     {% if managed_business %}<div class="business-identity"><img src="{{ managed_business.logo }}" alt="" width="44" height="44"><strong>{{ managed_business.name }}</strong></div>{% endif %}
-    <p class="hint">{{ 'Administrador' if user.role=='admin' else 'Cuenta del negocio' }} · {{ user.email }}</p>
-    {% if managed_business %}<a class="button secondary" href="/business/qr">Compartir mi programa {{ icon('arrow') }}</a>{% endif %}
-    <button type="button" class="secondary" data-install hidden>Instalar RE-LOYAL</button>
-    <p class="hint" data-install-help>En iPhone: Compartir → Añadir a pantalla de inicio. La instalación requiere HTTPS o localhost.</p>
-    <div class="menu-account"><small>{{ user.email }}</small><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf_raw }}"><button class="quiet">Cerrar sesión</button></form></div>
+    <p class="hint">{{ user.email }}</p>
+    {% if managed_business %}<a class="list-row" href="/business/settings">{{ icon('settings') }} Conexión e instalación {{ icon('arrow') }}</a>{% endif %}
+    <div class="menu-account"><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf_raw }}"><button class="quiet">Cerrar sesión</button></form></div>
   </dialog>
   {% endif %}
   <main id="main">
@@ -49,7 +42,7 @@
     {% if mode=='demo' or test_tools %}<div class="environment">{{ 'Pruebas locales · sin emisión Wallet' if mode=='demo' else 'Herramientas de pruebas habilitadas · Wallet REAL' }}</div>{% endif %}
     {% for message in get_flashed_messages() %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
     {% block content %}{% endblock %}
-    <footer>RE-LOYAL · Fidelización digital · Versión {{ build }}</footer>
+    <footer>Versión {{ build }}</footer>
   </main>
   {% if not management and card and slug %}<nav class="customer-navigation" aria-label="Tu tarjeta"><a href="{{ url_for('customer.card',slug=slug) }}">{{ icon('card') }}Mi tarjeta</a><a href="{{ url_for('customer.profile',slug=slug) }}">{{ icon('account') }}Mis datos</a><button type="button" class="quiet" data-install hidden>Instalar</button></nav>{% endif %}
 </body>
