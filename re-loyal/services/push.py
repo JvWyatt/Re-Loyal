@@ -19,6 +19,14 @@ TRUSTED_HOSTS = ('fcm.googleapis.com', 'android.googleapis.com',
 MAX_SUBSCRIPTION = 8000
 
 
+class PushUncertain(PlatformError):
+    """El proveedor pudo aceptar el aviso; no se repite automáticamente."""
+
+
+class PushRejected(PlatformError):
+    """Rechazo definitivo de la petición; solo se reintenta manualmente."""
+
+
 def uid():
     return uuid4().hex
 
@@ -139,9 +147,13 @@ def send(config, target, payload):
         status = getattr(getattr(error, 'response', None), 'status_code', None)
         if status in (404, 410):
             return 'gone'
-        raise PlatformError('El servicio push rechazó el aviso; se reintentará sin mostrar detalles.') from None
+        if status is None:
+            raise PushUncertain('Resultado push incierto; no se reenviará automáticamente.') from None
+        if status == 429 or status >= 500:
+            raise PlatformError('El servicio push no está disponible temporalmente; se reintentará.') from None
+        raise PushRejected('El servicio push rechazó el aviso; requiere revisión manual.') from None
     except Exception:
-        raise PlatformError('No se pudo entregar el aviso push; se reintentará.') from None
+        raise PushUncertain('Resultado push incierto; no se reenviará automáticamente.') from None
 
 
 class PushCampaigns:
@@ -171,14 +183,15 @@ class PushCampaigns:
 
     def has_subscription(self, bid, card_id):
         with self.store.repo.read() as db:
-            return bool(db.execute('SELECT 1 FROM push_subscriptions WHERE business_id=? AND card_id=? LIMIT 1',
+            return bool(db.execute("""SELECT 1 FROM push_subscriptions
+                WHERE business_id=? AND card_id=? AND endpoint_hash NOT LIKE 'gone:%' LIMIT 1""",
                                    (bid, card_id)).fetchone())
 
     def recipients(self, bid):
         with self.store.repo.read() as db:
             return [dict(row) for row in db.execute('''SELECT DISTINCT c.id,c.name FROM cards c
                 JOIN push_subscriptions s ON s.business_id=c.business_id AND s.card_id=c.id
-                WHERE c.business_id=? ORDER BY c.name''', (bid,))]
+                WHERE c.business_id=? AND s.endpoint_hash NOT LIKE 'gone:%' ORDER BY c.name''', (bid,))]
 
     def validate_message(self, header, body):
         header, body = text(header, 'Título', 80), text(body, 'Mensaje', 500)
@@ -213,7 +226,7 @@ class PushCampaigns:
                 db.execute('''INSERT INTO push_recipients(id,campaign_id,business_id,card_id)
                     VALUES(?,?,?,?)''', (recipient, cid, bid, card_id))
                 for row in db.execute('''SELECT id FROM push_subscriptions
-                    WHERE business_id=? AND card_id=?''', (bid, card_id)).fetchall():
+                    WHERE business_id=? AND card_id=? AND endpoint_hash NOT LIKE 'gone:%' ''', (bid, card_id)).fetchall():
                     db.execute('''INSERT INTO push_deliveries(id,recipient_id,subscription_id)
                         VALUES(?,?,?)''', (uid(), recipient, row['id']))
         return cid
@@ -231,21 +244,32 @@ class PushCampaigns:
             return dict(row), deliveries
 
     def confirm(self, bid, actor, campaign_id):
-        content, deliveries = self.campaign(bid, campaign_id)
+        self.campaign(bid, campaign_id)
         queued = 0
         with self.store.repo.transaction() as db:
             self.store.authorize_operator(db, bid, actor)
             db.execute('UPDATE push_campaigns SET confirmed_at=COALESCE(confirmed_at,?) WHERE id=? AND business_id=?',
                        (stamp(), campaign_id, bid))
             from repositories.jobs import enqueue
+            deliveries = db.execute('''SELECT d.* FROM push_deliveries d
+                JOIN push_recipients r ON r.id=d.recipient_id
+                WHERE r.campaign_id=? AND r.business_id=?''', (campaign_id, bid)).fetchall()
             for delivery in deliveries:
                 if delivery['status'] in ('sent', 'gone', 'expired'):
                     continue
-                enqueue(db, 'push', bid, key='push:' + delivery['id'], payload={'delivery': delivery['id']})
+                if delivery['status'] in ('failed', 'unknown'):
+                    # Solo una acción manual puede reintentar un resultado incierto/rechazado.
+                    db.execute("UPDATE push_deliveries SET status='queued' WHERE id=?", (delivery['id'],))
+                jobs = db.execute("""SELECT dedupe_key,status FROM wallet_jobs
+                    WHERE kind='push' AND json_extract(payload,'$.delivery')=?""", (delivery['id'],)).fetchall()
+                if not any(job['status'] in ('queued', 'running') for job in jobs):
+                    # Un reintento explícito revive entregas cuyo backoff anterior terminó.
+                    key = 'push:' + delivery['id'] if not jobs else 'push:' + delivery['id'] + ':retry:' + uid()
+                    enqueue(db, 'push', bid, key=key, payload={'delivery': delivery['id']})
                 queued += 1
             db.execute('''UPDATE push_recipients SET status='queued'
-                WHERE campaign_id=? AND business_id=? AND status='draft' AND EXISTS
-                (SELECT 1 FROM push_deliveries d WHERE d.recipient_id=push_recipients.id AND d.status='queued')''',
+                WHERE campaign_id=? AND business_id=? AND EXISTS
+                (SELECT 1 FROM push_deliveries d WHERE d.recipient_id=push_recipients.id AND d.status IN ('queued','failed'))''',
                 (campaign_id, bid))
         return queued
 
@@ -259,32 +283,70 @@ class PushCampaigns:
                 return 'cancelled'
             subscription_row = db.execute('SELECT subscription FROM push_subscriptions WHERE id=?',
                                           (row['subscription_id'],)).fetchone()
-        if row['status'] in ('sent', 'gone', 'failed', 'expired'):
+        if row['status'] in ('sent', 'gone', 'expired', 'unknown'):
             return row['status']
+        if row['status'] == 'sending':
+            with self.store.repo.transaction() as db:
+                db.execute("UPDATE push_deliveries SET status='unknown' WHERE id=?", (delivery_id,))
+                self._refresh_recipient(db, row['recipient_id'])
+            return 'unknown'
+        if not subscription_row:
+            with self.store.repo.transaction() as db:
+                db.execute("UPDATE push_deliveries SET status='gone' WHERE id=?", (delivery_id,))
+                self._refresh_recipient(db, row['recipient_id'])
+            return 'gone'
         if datetime.fromisoformat(row['expires_at']) <= datetime.now(timezone.utc):
             with self.store.repo.transaction() as db:
                 db.execute("UPDATE push_deliveries SET status='expired' WHERE id=?", (delivery_id,))
+                self._refresh_recipient(db, row['recipient_id'])
             return 'expired'
+        with self.store.repo.transaction() as db:
+            db.execute("UPDATE push_deliveries SET status='sending' WHERE id=? AND status IN ('queued','failed')",
+                       (delivery_id,))
+            self._refresh_recipient(db, row['recipient_id'])
         try:
             result = send(self.store.config, json.loads(subscription_row['subscription']), {
                 'title': row['header'], 'body': row['body'],
                 'url': f'/p/{self.store.business(bid)["slug"]}/card', 'tag': row['id']})
-        except PlatformError:
+        except PushUncertain:
+            with self.store.repo.transaction() as db:
+                db.execute("UPDATE push_deliveries SET status='unknown' WHERE id=?", (delivery_id,))
+                self._refresh_recipient(db, row['recipient_id'])
+            return 'unknown'
+        except PushRejected:
             with self.store.repo.transaction() as db:
                 db.execute("UPDATE push_deliveries SET status='failed' WHERE id=?", (delivery_id,))
+                self._refresh_recipient(db, row['recipient_id'])
             return 'failed'
+        except PlatformError:
+            # Una respuesta temporal afirmativa de error sí permite backoff automático.
+            with self.store.repo.transaction() as db:
+                db.execute("UPDATE push_deliveries SET status='queued' WHERE id=?", (delivery_id,))
+                self._refresh_recipient(db, row['recipient_id'])
+            return 'queued'
         with self.store.repo.transaction() as db:
             db.execute('UPDATE push_deliveries SET status=? WHERE id=?', (result, delivery_id))
             if result == 'gone':
-                db.execute('DELETE FROM push_subscriptions WHERE id=?', (row['subscription_id'],))
-            self._refresh_recipient(db, row['recipient_id'])
+                # Conserva la FK del historial, pero excluye el endpoint de futuras campañas.
+                recipients = [item[0] for item in db.execute(
+                    'SELECT DISTINCT recipient_id FROM push_deliveries WHERE subscription_id=?',
+                    (row['subscription_id'],)).fetchall()]
+                db.execute("""UPDATE push_deliveries SET status='gone'
+                    WHERE subscription_id=? AND status IN ('queued','failed')""", (row['subscription_id'],))
+                db.execute("UPDATE push_subscriptions SET endpoint_hash='gone:'||id,subscription='{}' WHERE id=?",
+                           (row['subscription_id'],))
+                for recipient_id in recipients:
+                    self._refresh_recipient(db, recipient_id)
+            else:
+                self._refresh_recipient(db, row['recipient_id'])
         return result
 
     @staticmethod
     def _refresh_recipient(db, recipient_id):
         db.execute('''UPDATE push_recipients SET status=(
-            SELECT CASE WHEN SUM(status='sent')>0 THEN 'sent'
-                WHEN SUM(status='queued')>0 THEN 'queued'
+            SELECT CASE WHEN SUM(status IN ('queued','sending'))>0 THEN 'queued'
+                WHEN SUM(status='unknown')>0 THEN 'unknown'
+                WHEN SUM(status='sent')>0 THEN 'sent'
                 WHEN SUM(status='expired')>0 THEN 'expired' ELSE 'failed' END
             FROM push_deliveries WHERE recipient_id=?) WHERE id=?''', (recipient_id, recipient_id))
 
@@ -298,7 +360,7 @@ class PushCampaigns:
             rows = db.execute(f'''SELECT d.id,d.recipient_id FROM push_deliveries d
                 JOIN push_recipients r ON r.id=d.recipient_id
                 JOIN push_campaigns c ON c.id=r.campaign_id
-                WHERE d.status='queued' AND c.expires_at<=?{clause}''', params).fetchall()
+                WHERE d.status IN ('queued','failed') AND c.expires_at<=?{clause}''', params).fetchall()
             touched = set()
             for row in rows:
                 db.execute("UPDATE push_deliveries SET status='expired' WHERE id=?", (row['id'],))

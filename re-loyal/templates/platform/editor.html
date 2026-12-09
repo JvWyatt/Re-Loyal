@@ -1,50 +1,75 @@
 {% extends 'platform/base.html' %}{% block content %}
-{% set visible = program.get('visible_fields', ['reward','status','remaining']) %}
+{% set visible = program.get('visible_fields', []) %}
 {% set fields = program.get('custom_fields', []) %}
-<div class="heading"><h1>Programa</h1><div class="actions"><a class="button secondary" href="{{ url_for('business.promotions') }}">Promociones</a></div></div>
+{% macro detail_card(field=none, key='', shown=True) %}
+{% set kind = field.get('type','text') if field else 'text' %}
+{% set headings = {'description':'Programa','reward':'Recompensa','conditions':'Condiciones'} %}
+<article class="wallet-detail-card" style="--card-bg:{{ program.primary }};--card-ink:{{ program.secondary }}" {% if key %}data-detail-module="{{ key }}"{% else %}data-custom-row{% endif %} {{ 'hidden' if not shown }}>
+  {% if not key %}<input type="hidden" name="field_type" value="{{ kind }}">{% endif %}
+  <div class="detail-card-tools">
+    {% if not key %}<button type="button" class="quiet" data-field-up aria-label="Subir este detalle" title="Subir">↑</button>{% endif %}
+    <button type="button" class="quiet" {% if key %}data-module-remove="{{ key }}"{% else %}data-field-remove{% endif %} aria-label="Eliminar este detalle" title="Eliminar">×</button>
+  </div>
+  {% if key %}
+  <strong class="detail-card-heading">{{ headings[key] }}</strong>
+  <label class="direct-field detail-content-field"><span class="sr-only">Contenido de {{ headings[key] }}</span><textarea name="{{ key }}" rows="2" maxlength="{{ 1000 if key in ['description','conditions'] else 200 }}" placeholder="Escribe el contenido" {{ 'required' if shown }}>{{ program[key] }}</textarea></label>
+  {% else %}
+  <label class="direct-field detail-heading-field"><span class="sr-only">Encabezado del detalle</span><input name="field_label" value="{{ field.label if field else '' }}" maxlength="30" placeholder="Encabezado" required></label>
+  <label class="direct-field detail-content-field"><span class="sr-only">Contenido del detalle</span><textarea name="field_value" rows="2" maxlength="300" placeholder="Escribe el contenido" required>{{ field.value if field else '' }}</textarea></label>
+  {% endif %}
+</article>
+{% endmacro %}
+<div class="heading"><div><h1>Diseña tu tarjeta</h1><p class="hint">Toca un elemento para editarlo. Publica solo cuando esté como quieres.</p></div><a class="button secondary" href="{{ url_for('business.promotions') }}">Promociones</a></div>
 {% if publication.wallet_error %}<p class="warning">Los cambios están guardados, pero Google Wallet necesita atención: {{ publication.wallet_error }}</p>{% endif %}
 {% if publication.has_draft_changes %}<p class="notice">Hay cambios en el borrador que todavía no están publicados.</p>{% endif %}
-<div class="editor-grid"><section class="panel"><form method="post" id="program-editor"><input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="editor-tabs" role="tablist" aria-label="Secciones del programa">
-    <button type="button" role="tab" id="tab-diseno" aria-controls="panel-diseno" aria-selected="true" data-editor-tab>Diseño</button>
-    <button type="button" role="tab" id="tab-recompensa" aria-controls="panel-recompensa" aria-selected="false" data-editor-tab>Recompensa</button>
-    <button type="button" role="tab" id="tab-tarjeta" aria-controls="panel-tarjeta" aria-selected="false" data-editor-tab>Tarjeta</button>
-  </div>
+<form method="post" id="program-editor" class="wysiwyg-editor" data-wysiwyg>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="logo" value="{{ program.logo }}"><input type="hidden" name="hero" value="{{ program.get('hero','') }}"><input type="hidden" name="reward_image" value="{{ program.get('reward_image','') }}">
+  <input type="hidden" name="empty" value="{{ program.get('empty','') }}"><input type="hidden" name="stamp" value="{{ program.get('stamp','') }}"><input type="hidden" name="final" value="{{ program.get('final','') }}"><input type="hidden" name="front_layout" value="balance_first">
+  {% for key in ['reward','status','remaining','description','conditions'] %}<input type="checkbox" class="editor-state" name="visible_fields" value="{{ key }}" data-visible-toggle="{{ key }}" {{ 'checked' if key in visible }} aria-hidden="true" tabindex="-1">{% endfor %}
+  <input type="file" accept="image/png,image/jpeg,image/webp" data-upload="logo" hidden><input type="file" accept="image/png,image/jpeg,image/webp" data-upload="hero" hidden><input type="file" accept="image/png,image/jpeg,image/webp" data-upload="reward_image" hidden>
 
-  <section id="panel-diseno" role="tabpanel" aria-labelledby="tab-diseno" data-editor-panel>
-    <label>Nombre del negocio<input name="business" value="{{ program.business }}" required maxlength="80"></label>
-    <label>Nombre de la tarjeta<input name="name" value="{{ program.name }}" required maxlength="80"></label>
-    <p class="hint">Imágenes PNG, JPG o WebP · hasta 5 MB.</p>
-    {% for key,label,hint in [('logo','Logotipo','Recomendado: cuadrado, 660 × 660 px.'),('hero','Imagen principal (opcional)','Recorte central horizontal: 1032 × 812 px.'),('reward_image','Imagen de la recompensa (opcional)','Visible en los detalles.')] %}<div class="image-upload" data-image-drop="{{ key }}"><img src="{{ program.get(key,'') }}" alt="Vista previa de {{ label }}" data-upload-preview="{{ key }}" {{ 'hidden' if not program.get(key) }}><label>{{ label }}<input type="hidden" name="{{ key }}" value="{{ program.get(key,'') }}"><input type="file" accept="image/png,image/jpeg,image/webp" data-upload="{{ key }}"></label><p class="hint">{{ hint }}</p>{% if key!='logo' %}<button type="button" class="quiet" data-remove-image="{{ key }}">Quitar imagen</button>{% endif %}</div>{% endfor %}
-    {% if not public_art %}<p class="warning">Publicación de imágenes en Wallet pendiente: falta conectar el dominio HTTPS.</p>{% endif %}
-    <span class="field-label" id="color-label">Color de fondo</span>
-    <div class="color-row" role="group" aria-labelledby="color-label">
-      {% for value,name in [('#153F35','Verde bosque'),('#183E37','Verde profundo'),('#007F80','Turquesa'),('#2F5D50','Verde salvia'),('#1D3A5F','Azul noche'),('#3F2A56','Ciruela'),('#5B3A29','Marrón'),('#7A2E2E','Vino')] %}<button type="button" class="swatch" style="--swatch:{{ value }}" data-color="{{ value }}" aria-label="{{ name }}" aria-pressed="{{ 'true' if program.primary|upper == value else 'false' }}"></button>{% endfor %}
-      <label class="custom-color">Otro<input type="color" name="primary" value="{{ program.primary }}" aria-label="Color de fondo personalizado"></label>
+  <div class="wallet-editor-layout">
+    <div class="editor-workspace">
+      <section id="panel-tarjeta" class="wallet-phone" role="tabpanel" aria-labelledby="tab-tarjeta" data-editor-panel>
+        <article class="wallet-front editor-canvas" style="--card-bg:{{ program.primary }};--card-ink:{{ program.secondary }}" data-editor-card>
+          <div class="wallet-logo" data-image-drop="logo"><button type="button" data-image-trigger="logo" aria-label="Reemplazar logotipo"><img src="{{ program.logo }}" alt="Logotipo; pulsar para reemplazar" data-upload-preview="logo"><span class="edit-hint" aria-hidden="true">✎</span></button></div>
+          <div class="wallet-title"><label class="direct-field"><span class="sr-only">Nombre del negocio</span><input name="business" value="{{ program.business }}" required maxlength="80" aria-label="Nombre del negocio" placeholder="Nombre del negocio"></label><label class="direct-field"><span class="sr-only">Nombre del programa</span><input name="name" value="{{ program.name }}" required maxlength="80" aria-label="Nombre del programa" placeholder="Programa de fidelización"></label></div>
+          <div class="card-code"><img class="qr" src="{{ preview_qr }}" alt="QR de muestra, no válido para operaciones" width="210" height="210"></div>
+          <p class="barcode-caption">Tarjeta de fidelización</p>
+          <div class="wallet-remaining"><span>Restantes</span><label class="direct-field"><span class="sr-only">Sellos necesarios</span><input name="goal" type="number" min="1" max="30" value="{{ program.goal }}" required inputmode="numeric" aria-label="Sellos necesarios"></label></div>
+          <div class="stamp-preview" data-stamp-preview {{ 'hidden' if not program.get('stamps_enabled',True) }}><img data-stamp-image src="{{ stamp_preview(program,0) }}" alt="Cartilla gráfica con el logotipo del negocio"></div>
+          <div class="inline-image-editor" data-image-region="hero" data-image-drop="hero" {{ 'hidden' if not program.get('hero') or program.get('stamps_enabled',True) }}><img class="wallet-hero" src="{{ program.get('hero','') }}" alt="Imagen principal" data-upload-preview="hero"><button type="button" class="image-remove" data-remove-image="hero" aria-label="Quitar imagen principal">×</button></div>
+        </article>
+        <div class="preview-simulator"><span>Simular progreso</span><div class="stepper"><button type="button" data-stamp-step="-1" aria-label="Quitar un sello de la simulación">−</button><output data-progress-label aria-live="polite">0 / {{ program.goal }}</output><button type="button" data-stamp-step="1" aria-label="Añadir un sello a la simulación">+</button></div><span class="hint">Solo es una vista de prueba</span></div>
+      </section>
+
+      <section id="panel-detalles" class="wallet-details-view" role="tabpanel" aria-labelledby="tab-detalles" data-editor-panel>
+        <div class="details-preview-heading"><span>Detalles de la tarjeta</span><p>Añade solo la información útil para tus clientes.</p></div>
+        {{ detail_card(key='description', shown='description' in visible) }}
+        <div class="custom-fields" data-custom-fields>{% for field in fields %}{{ detail_card(field) }}{% endfor %}</div>
+        {{ detail_card(key='reward', shown='reward' in visible) }}
+        <article class="wallet-detail-card" data-detail-module="status" style="--card-bg:{{ program.primary }};--card-ink:{{ program.secondary }}" {{ 'hidden' if 'status' not in visible }}><strong class="detail-card-heading">Estado</strong><p>En progreso</p><button type="button" class="quiet" data-module-remove="status" aria-label="Eliminar estado">×</button></article>
+        <article class="wallet-detail-card" data-detail-module="remaining" style="--card-bg:{{ program.primary }};--card-ink:{{ program.secondary }}" {{ 'hidden' if 'remaining' not in visible }}><strong class="detail-card-heading">Sellos restantes</strong><p data-goal-mirror>{{ program.goal }}</p><button type="button" class="quiet" data-module-remove="remaining" aria-label="Eliminar restantes">×</button></article>
+        {{ detail_card(key='conditions', shown='conditions' in visible) }}
+        <div class="inline-image-editor detail-reward-image" data-image-region="reward_image" data-image-drop="reward_image" {{ 'hidden' if not program.get('reward_image') }}><img class="reward-picture" src="{{ program.get('reward_image','') }}" alt="Imagen de recompensa" data-upload-preview="reward_image"><button type="button" class="image-remove" data-remove-image="reward_image" aria-label="Quitar imagen de recompensa">×</button></div>
+        <div class="details-add-menu" data-details-menu><button type="button" class="detail-add" data-details-toggle aria-expanded="false" aria-label="Añadir un detalle">+</button><div class="details-add-options" data-details-options hidden><button type="button" data-field-add="text">Texto</button><button type="button" data-field-add="date">Fecha</button><button type="button" data-field-add="quantity">Cantidad</button><button type="button" data-module-add="description">Programa</button><button type="button" data-module-add="reward">Recompensa</button><button type="button" data-module-add="conditions">Condiciones</button><button type="button" data-image-trigger="reward_image">Imagen</button></div></div>
+        <p class="hint details-empty" data-details-empty {{ 'hidden' if fields or visible }}>Nada preconfigurado. Pulsa + para añadir un detalle.</p>
+      </section>
+      <div class="editor-tabs editor-bottom-tabs" role="tablist" aria-label="Regiones de Google Wallet"><button type="button" role="tab" id="tab-tarjeta" aria-controls="panel-tarjeta" aria-selected="true" data-editor-tab>Tarjeta</button><button type="button" role="tab" id="tab-detalles" aria-controls="panel-detalles" aria-selected="false" data-editor-tab>Detalles</button></div>
     </div>
-    <p class="hint">Se aplica a Google Wallet, la web y la descarga. El texto se contrasta automáticamente; Google controla su propio color.</p>
-    <label>Distribución de la tarjeta<select name="front_layout"><option value="balance_first" {{ 'selected' if program.get('front_layout','balance_first')=='balance_first' }}>Sellos y recompensas primero</option><option value="holder_first" {{ 'selected' if program.get('front_layout')=='holder_first' }}>Titular primero</option></select></label>
-  </section>
 
-  <section id="panel-recompensa" role="tabpanel" aria-labelledby="tab-recompensa" data-editor-panel>
-    <div class="form-grid"><label>Sellos necesarios<input name="goal" type="number" min="1" max="30" value="{{ program.goal }}" required></label><label>Recompensa<input name="reward" value="{{ program.reward }}" required maxlength="200"></label></div>
-    <details open><summary>Descripción y condiciones</summary><label>Descripción<textarea name="description" maxlength="500" required>{{ program.description }}</textarea></label><label>Condiciones<textarea name="conditions" maxlength="1000" required>{{ program.conditions }}</textarea></label></details>
-    <p class="hint">La meta no cambia con tarjetas emitidas. Los cambios de diseño mantienen los sellos y el QR.</p>
-  </section>
-
-  <section id="panel-tarjeta" role="tabpanel" aria-labelledby="tab-tarjeta" data-editor-panel>
-    <h2>Información visible en Wallet</h2>
-    <p class="hint">Titular, QR y saldo son automáticos. Elige los textos adicionales que se mostrarán en los detalles; Google decide su disposición.</p>
-    {% for key,label in [('reward','Recompensa'),('status','Estado de la recompensa'),('remaining','Sellos restantes'),('description','Descripción del programa'),('conditions','Condiciones')] %}<label class="check"><input type="checkbox" name="visible_fields" value="{{ key }}" {{ 'checked' if key in visible }}> {{ label }}</label>{% endfor %}
-    <details><summary>Más textos (opcional)</summary><p class="hint">Añade hasta 3 textos propios, por ejemplo horario o dirección. El orden depende de Wallet.</p>
-      <div class="custom-fields" data-custom-fields>
-        {% for field in fields %}<div class="custom-field" data-custom-row><label for="custom-label-{{ loop.index0 }}">Título<input id="custom-label-{{ loop.index0 }}" name="field_label" value="{{ field.label }}" maxlength="30"></label><label for="custom-value-{{ loop.index0 }}">Contenido<input id="custom-value-{{ loop.index0 }}" name="field_value" value="{{ field.value }}" maxlength="300"></label><div class="custom-field-actions"><button type="button" class="quiet" data-field-up aria-label="Subir este campo">↑</button><button type="button" class="quiet" data-field-remove aria-label="Quitar este campo">×</button></div></div>{% endfor %}
-      </div>
-      <template data-custom-template><div class="custom-field" data-custom-row><label>Título<input name="field_label" maxlength="30"></label><label>Contenido<input name="field_value" maxlength="300"></label><div class="custom-field-actions"><button type="button" class="quiet" data-field-up aria-label="Subir este campo">↑</button><button type="button" class="quiet" data-field-remove aria-label="Quitar este campo">×</button></div></div></template>
-      <button type="button" class="secondary" data-field-add>Añadir campo</button>
-    </details>
-  </section>
-
-  <p id="upload-status" role="status" class="hint"></p><div class="actions"><button name="intent" value="publish">Guardar y publicar</button><button name="intent" value="draft" class="secondary">Guardar borrador</button></div>
-</form></section><aside class="preview-sticky"><div class="preview-heading"><span class="status-dot"></span><span>Vista previa de Google Wallet</span></div><div data-preview-container>{% include 'platform/preview.html' %}</div><p class="hint center">Datos de ejemplo. Google puede ajustar la apariencia.</p><p class="preview-status hint" data-preview-status role="status"></p></aside></div>
+    <aside class="editor-tools" aria-label="Personalizar tarjeta">
+      <div class="color-setting"><span class="setting-label">Color de la tarjeta</span><label class="single-color" aria-label="Elegir color de tarjeta"><input type="color" name="primary" value="{{ program.primary }}" aria-label="Elegir color de tarjeta"><span aria-hidden="true">✎</span></label></div>
+      <label class="switch-row"><span>Sellos gráficos<small>Con el logotipo del negocio</small></span><input type="checkbox" name="stamps_enabled" value="yes" data-stamps-toggle {{ 'checked' if program.get('stamps_enabled',True) }}><span class="switch" aria-hidden="true"></span></label>
+      <button type="button" class="quiet quiet-action" data-image-trigger="hero" data-image-tool="hero">Usar imagen promocional en lugar de cartilla</button>
+      <p class="hint">Al activar los sellos, la cartilla ocupa el lugar de la imagen promocional.</p>
+      {% if not public_art %}<p class="warning">Para mostrarla en Wallet hace falta un dominio HTTPS accesible.</p>{% endif %}
+      <noscript><p class="hint">Puedes editar los campos existentes sin JavaScript. Actívalo para añadir módulos y simular sellos.</p></noscript>
+    </aside>
+  </div>
+  <template data-custom-template="text">{{ detail_card() }}</template><template data-custom-template="date">{{ detail_card({'type':'date'}) }}</template><template data-custom-template="quantity">{{ detail_card({'type':'quantity'}) }}</template>
+  <p id="upload-status" role="status" class="hint"></p>
+  <div class="editor-savebar"><p class="preview-status hint" data-preview-status role="status">Los cambios son locales hasta guardar.</p><div class="actions"><button name="intent" value="publish">Guardar y publicar</button><button name="intent" value="draft" class="secondary">Guardar borrador</button></div></div>
+</form>
 {% endblock %}

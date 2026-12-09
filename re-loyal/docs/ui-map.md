@@ -14,7 +14,7 @@
 | Dar sellos `/business/scan` | Cámara, foto o código → identificar → confirmar sello | Lector local alternativo; detener cámara; pruebas y Wallet en detalles. No hay escaneo que sume automáticamente |
 | Cliente identificado | Dar sello / entregar recompensa / nuevo ciclo | Solo acción válida según estado. Se conserva historial y aparece el ciclo |
 | Eliminar `/business/customers/<id>/delete` | Confirmar borrado | Cancelar visible, checkbox obligatorio, consecuencias y baja externa explicadas |
-| Tu tarjeta `/business/program` | Guardar y publicar | Pestañas compactas, muestras de color y campos propios opcionales; esenciales por defecto. Los sellos gráficos del objeto se generan en `heroImage` con HTTPS |
+| Tu tarjeta `/business/program` | Edición directa → guardar/publicar | La tarjeta es el editor, con herramientas laterales y pestaña inferior Detalles. Campos propios de texto/fecha/cantidad; esenciales por defecto. Regiones reales de Wallet, sin lienzo libre |
 | Compartir `/business/qr` | Abrir/copiar URL o descargar QR | La misma URL sirve en NFC. IP LAN explícita, no localhost en teléfono |
 | Ajustes `/business/settings` | Reintentar pendientes | Estado de Google, bajas, Apple no conectado y WhatsApp futuro separados |
 | Programa público `/p/<slug>` | Alta | Nombre y teléfono obligatorios, correo opcional y consentimiento; duplicado con recuperación visible |

@@ -25,7 +25,7 @@ def test_native_balance_is_representation_only(stamps,redeemed,remaining,rewards
     assert card==before
     assert balances(card)=={'remaining':remaining,'rewards':rewards}
     assert body['loyaltyPoints']['balance']['int']==model['remaining']==remaining
-    assert body['secondaryLoyaltyPoints']['balance']['int']==model['rewards']==rewards
+    assert body['secondaryLoyaltyPoints'] is None and model['rewards']==rewards
     assert body['barcode']['value']=='opaque-id' and 'notifyPreference' not in body
 
 
@@ -36,7 +36,8 @@ def test_program_preview_uses_same_mapper_without_save_or_jobs(platform):
     response=post(client,'/business/program/preview',data)
     assert response.status_code==200
     html=response.get_data(as_text=True)
-    assert 'Nuevo club' in html and '#123456' in html and 'holder_first' in html and '9 a 18' in html
+    assert 'Nuevo club' in html and '#123456' in html and '9 a 18' in html
+    assert 'Premios · automático' not in html and 'Titular · ejemplo' not in html
     assert store.program(bid)==old
     with store.repo.read() as db:assert db.execute('SELECT COUNT(*) FROM wallet_jobs').fetchone()[0]==0
     assert client.post('/business/program/preview',data=data).status_code==400

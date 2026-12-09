@@ -75,11 +75,20 @@ if (remainingFilter) {
     remainingFilter.elements.maximum.setCustomValidity(range && remainingFilter.elements.amount.value !== '' && remainingFilter.elements.maximum.value !== '' && Number(remainingFilter.elements.amount.value)>Number(remainingFilter.elements.maximum.value) ? 'El mínimo no puede superar al máximo.' : '');
   };
   const changed = () => { clearRecipientSelection(); update(); clearTimeout(timer); timer=setTimeout(() => { if (remainingFilter.checkValidity()) remainingFilter.requestSubmit(); }, 600); };
-  remainingFilter.addEventListener('input', changed);
-  remainingFilter.addEventListener('change', changed);
+  remainingFilter.addEventListener('input', event => { if (event.target.name !== 'q') changed(); });
+  remainingFilter.addEventListener('change', event => { if (event.target.name !== 'q') changed(); });
   remainingFilter.addEventListener('submit', () => { clearTimeout(timer); clearRecipientSelection(); });
   document.querySelector('[data-clear-filter]').addEventListener('click', clearRecipientSelection);
   update();
+}
+const bulkReset = document.querySelector('[data-bulk-reset]');
+if (bulkReset) {
+  const refreshReset = () => {
+    const count = bulkReset.querySelectorAll('input[name=cards]:checked').length;
+    bulkReset.querySelector('[data-reset-count]').textContent = count;
+    bulkReset.querySelector('[data-reset-submit]').disabled = count === 0;
+  };
+  bulkReset.addEventListener('change', refreshReset); refreshReset();
 }
 const campaignStatus = document.querySelector('[data-campaign-status]');
 if (campaignStatus) {
@@ -103,6 +112,7 @@ if (editor) {
   const update = () => {
     dirty = true; clearTimeout(timer); controller?.abort();
     previewStatus.textContent = 'Cambios sin guardar.';
+    if (!container) return; // El editor WYSIWYG ya actualiza sus propios controles visibles.
     timer = setTimeout(async () => {
       if (!editor.checkValidity()) { previewStatus.textContent = 'Completa los campos obligatorios para actualizar la vista previa.'; return; }
       controller = new AbortController();
@@ -129,6 +139,11 @@ if (editor) {
       if (!response.ok) throw new Error('No se pudo subir. Usa PNG/JPEG/WebP de hasta 5 MB.');
       const body = await response.json(); editor.elements.namedItem(key).value = body.url;
       const thumbnail=editor.querySelector(`[data-upload-preview="${key}"]`);thumbnail.src=body.url;thumbnail.hidden=false;
+      const region=thumbnail.closest('[data-image-region]');if(region)region.hidden=false;
+      const tool=editor.querySelector(`[data-image-tool="${key}"]`);if(tool)tool.hidden=true;
+      if (tabs.length) selectTab(key === 'reward_image' ? 1 : 0);
+      if (key === 'logo') { clearTimeout(timer); timer = setTimeout(syncStamps, 0); }
+      if (key === 'hero') { const toggle=editor.querySelector('[data-stamps-toggle]');if(toggle){toggle.checked=false;syncStamps();} }
       status.textContent = 'Imagen lista. Guarda y publica para actualizar las tarjetas.'; update();
     } catch (error) { status.textContent = error.message; }
     finally { uploading--; if(!uploading) editor.querySelectorAll('button[name=intent]').forEach(button => button.disabled = false); }
@@ -140,7 +155,12 @@ if (editor) {
     drop.addEventListener('drop', event => { event.preventDefault(); drop.classList.remove('dragging'); uploadImage(event.dataTransfer.files[0],drop.dataset.imageDrop); });
   });
   editor.querySelectorAll('[data-remove-image]').forEach(button => button.addEventListener('click', () => {
-    const key=button.dataset.removeImage;editor.elements.namedItem(key).value='';editor.querySelector(`[data-upload-preview="${key}"]`).hidden=true;update();
+    const key=button.dataset.removeImage;editor.elements.namedItem(key).value='';
+    const thumbnail=editor.querySelector(`[data-upload-preview="${key}"]`);thumbnail.hidden=true;
+    const region=thumbnail.closest('[data-image-region]');if(region)region.hidden=true;
+    const tool=editor.querySelector(`[data-image-tool="${key}"]`);if(tool)tool.hidden=false;
+    if (key === 'logo') { clearTimeout(timer); timer = setTimeout(syncStamps, 0); }
+    update();
   }));
   // Pestañas compactas: sin JS todos los paneles quedan visibles y el formulario sigue funcionando.
   const tabs = [...editor.querySelectorAll('[data-editor-tab]')];
@@ -173,23 +193,102 @@ if (editor) {
       else tabs.forEach((tab, i) => { if (panels[i]) panels[i].hidden = false; });
     }, true);
   }
-  // Muestras de color: fijan el input real y mantienen el estado accesible.
+  // Un único selector de color: tarjeta y módulos comparten contraste.
   const primary = editor.elements.namedItem('primary');
-  const swatches = [...editor.querySelectorAll('[data-color]')];
-  if (primary && swatches.length) {
-    const syncSwatches = () => swatches.forEach(swatch => swatch.setAttribute('aria-pressed', swatch.dataset.color.toLowerCase() === String(primary.value).toLowerCase() ? 'true' : 'false'));
-    swatches.forEach(swatch => swatch.addEventListener('click', () => { primary.value = swatch.dataset.color; syncSwatches(); update(); }));
-    primary.addEventListener('input', syncSwatches);
-    syncSwatches();
-  }
-  // Campos propios añadidos de uno en uno, con identificadores estables y máximo de tres.
+  // WYSIWYG: el contenido editable ya está en su región; solo sincronizamos estilo/estado.
+  const visualCard = editor.querySelector('[data-editor-card]');
+  const contrast = hex => {
+    if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return '#FFFFFF';
+    const channels = [1,3,5].map(index => parseInt(hex.slice(index,index+2),16)/255).map(value =>
+      value <= .04045 ? value/12.92 : ((value+.055)/1.055)**2.4);
+    const luminance = .2126*channels[0]+.7152*channels[1]+.0722*channels[2];
+    return 1.05/(luminance+.05) >= (luminance+.05)/.05 ? '#FFFFFF' : '#000000';
+  };
+  const syncVisual = () => {
+    if (visualCard && primary) {
+      visualCard.style.setProperty('--card-bg', primary.value);
+      visualCard.style.setProperty('--card-ink', contrast(primary.value));
+    }
+    editor.querySelectorAll('.wallet-detail-card').forEach(card => {
+      card.style.setProperty('--card-bg', primary.value);
+      card.style.setProperty('--card-ink', contrast(primary.value));
+    });
+    const mirror = editor.querySelector('[data-goal-mirror]');
+    if (mirror) mirror.textContent = editor.elements.namedItem('goal')?.value || '—';
+  };
+  editor.addEventListener('input', syncVisual);
+  editor.querySelectorAll('[data-image-trigger]').forEach(button => button.addEventListener('click', () => {
+    editor.querySelector(`[data-upload="${button.dataset.imageTrigger}"]`)?.click();
+  }));
+  editor.querySelectorAll('[data-image-tool]').forEach(button => {
+    if (editor.elements.namedItem(button.dataset.imageTool)?.value) button.hidden = true;
+  });
+  const detailsIndex = tabs.findIndex(tab => tab.id === 'tab-detalles');
+  const showDetails = () => { if (detailsIndex >= 0) selectTab(detailsIndex); };
+  editor.querySelectorAll('[data-editor-action]').forEach(button => { button.hidden = false; });
+  editor.querySelectorAll('[data-module-add]').forEach(button => {
+    const key = button.dataset.moduleAdd;
+    const module = editor.querySelector(`[data-detail-module="${key}"]`);
+    const visible = editor.querySelector(`[data-visible-toggle="${key}"]`);
+    if (visible?.checked) button.hidden = true;
+    if (module) { module.hidden = !visible?.checked; const input = module.querySelector('textarea'); if (input) input.required = Boolean(visible?.checked); }
+    button.addEventListener('click', () => {
+      if (visible) visible.checked = true;
+      if (module) { module.hidden = false; const input = module.querySelector('textarea'); if (input) input.required = true; }
+      button.hidden = true; showDetails(); refreshDetails(); update(); module?.querySelector('textarea')?.focus();
+    });
+  });
+  editor.querySelectorAll('[data-module-remove]').forEach(button => button.addEventListener('click', () => {
+    const key = button.dataset.moduleRemove;
+    const module = editor.querySelector(`[data-detail-module="${key}"]`);
+    const visible = editor.querySelector(`[data-visible-toggle="${key}"]`);
+    if (visible) visible.checked = false;
+    if (module) { module.hidden = true; const input = module.querySelector('textarea'); if (input) input.required = false; }
+    const add = editor.querySelector(`[data-module-add="${key}"]`); if (add) add.hidden = false;
+    refreshDetails(); update();
+  }));
+  const stampToggle = editor.querySelector('[data-stamps-toggle]');
+  const stampPreview = editor.querySelector('[data-stamp-preview]');
+  const stampImage = editor.querySelector('[data-stamp-image]');
+  const stampLabel = editor.querySelector('[data-progress-label]');
+  const heroRegion = editor.querySelector('[data-image-region=hero]');
+  let stampBalance = 0;
+  let stampDirty = false;
+  const syncStamps = () => {
+    const enabled = Boolean(stampToggle?.checked);
+    const goal = Number(editor.elements.namedItem('goal')?.value || 0);
+    stampBalance = Math.max(0, Math.min(stampBalance, goal));
+    if (stampPreview) stampPreview.hidden = !enabled;
+    if (heroRegion) heroRegion.hidden = enabled || !editor.elements.namedItem('hero')?.value;
+    if (stampLabel) { stampLabel.value = `${stampBalance} / ${goal}`; stampLabel.textContent = `${stampBalance} / ${goal}`; }
+    if (!enabled || !stampImage) return;
+    const query = new URLSearchParams({balance:stampBalance, logo:editor.elements.namedItem('logo')?.value || ''});
+    stampImage.src = '/business/art/preview/' + stampBalance + '.png?' + query;
+    stampDirty = false;
+  };
+  stampToggle?.addEventListener('change', syncStamps);
+  editor.querySelectorAll('[data-stamp-step]').forEach(button => button.addEventListener('click', () => {
+    stampBalance += Number(button.dataset.stampStep); syncStamps(); update();
+  }));
+  editor.querySelector('[data-image-trigger=hero]')?.addEventListener('click', () => {
+    if (stampToggle) { stampToggle.checked = false; syncStamps(); update(); }
+  });
+  editor.querySelector('[data-details-toggle]')?.addEventListener('click', event => {
+    const options = editor.querySelector('[data-details-options]');
+    options.hidden = !options.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!options.hidden));
+  });
+  const refreshDetails = () => {
+    const empty = !editor.querySelector('[data-custom-row],[data-detail-module]:not([hidden]),[data-image-region=reward_image]:not([hidden])');
+    const hint = editor.querySelector('[data-details-empty]'); if (hint) hint.hidden = !empty;
+  };
+  // Campos propios añadidos por tipo, con IDs estables y máximo compartido de tres.
   const customList = editor.querySelector('[data-custom-fields]');
-  const customTemplate = editor.querySelector('[data-custom-template]');
-  const customAdd = editor.querySelector('[data-field-add]');
+  const customAdds = [...editor.querySelectorAll('[data-field-add]')];
   let customSeq = customList ? customList.querySelectorAll('[data-custom-row]').length : 0;
   const customRows = () => customList ? [...customList.querySelectorAll('[data-custom-row]')] : [];
   const refreshCustom = () => {
-    if (customAdd) customAdd.disabled = customRows().length >= 3;
+    customAdds.forEach(button => { button.disabled = customRows().length >= 3; });
     customRows().forEach((row, index) => { const up = row.querySelector('[data-field-up]'); if (up) up.disabled = index === 0; });
   };
   const bindRow = row => {
@@ -200,21 +299,24 @@ if (editor) {
       label.id = 'custom-label-' + id; value.id = 'custom-value-' + id;
       label.closest('label').htmlFor = label.id; value.closest('label').htmlFor = value.id;
     }
-    row.querySelector('[data-field-remove]')?.addEventListener('click', () => { row.remove(); refreshCustom(); update(); });
+    row.querySelector('[data-field-remove]')?.addEventListener('click', () => { row.remove(); refreshCustom(); refreshDetails(); update(); });
     row.querySelector('[data-field-up]')?.addEventListener('click', () => {
       if (row.previousElementSibling) { row.parentNode.insertBefore(row, row.previousElementSibling); refreshCustom(); update(); }
     });
   };
-  if (customList && customTemplate && customAdd) {
+  if (customList) {
     customRows().forEach(bindRow);
-    customAdd.addEventListener('click', () => {
+    customAdds.forEach(button => button.addEventListener('click', () => {
       if (customRows().length >= 3) return;
-      const row = customTemplate.content.firstElementChild.cloneNode(true);
-      customList.append(row); bindRow(row); refreshCustom(); update();
-      row.querySelector('input')?.focus();
-    });
+      const template = editor.querySelector(`[data-custom-template="${button.dataset.fieldAdd}"]`);
+      if (!template) return;
+      const row = template.content.firstElementChild.cloneNode(true);
+      customList.append(row); bindRow(row); refreshCustom(); refreshDetails(); syncVisual(); showDetails(); update();
+      row.querySelector('input[name=field_label]')?.focus();
+    }));
     refreshCustom();
   }
+  syncVisual(); refreshDetails(); syncStamps();
 }
 // Cámara/foto: decodificación local, sin subir imágenes del cliente al servidor.
 const scan = document.querySelector('[data-scan]');
@@ -352,7 +454,7 @@ if (pushCheck) {
       const response = await fetch(pushCheck.dataset.pushStatusUrl, {headers:{Accept:'application/json'},cache:'no-store'});
       if (!response.ok) throw new Error();
       const result = await response.json();
-      const labels = {queued:'en cola',sent:'enviados',failed:'fallidos',expired:'caducados',gone:'sin dispositivo'};
+      const labels = {queued:'en cola',sent:'enviados',failed:'fallidos',expired:'caducados',gone:'sin dispositivo',unknown:'con resultado incierto'};
       const counts = Object.entries(result.counts).map(([status, count]) => `${count} ${labels[status] || status}`).join(' · ');
       output.textContent = counts || 'Sin envíos todavía.';
       if (!result.pending) pushCheck.textContent = 'Estado actualizado';

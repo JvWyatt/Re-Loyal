@@ -8,7 +8,7 @@ from uuid import uuid4
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 from PIL import Image, ImageOps
 
-from domain.program import PlatformError, validate_program
+from domain.program import PlatformError, text, validate_program
 from services.card_service import qr_data
 from services.google_wallet import WalletError
 from services.loyalty_programs import economic
@@ -87,10 +87,20 @@ def create_business_blueprint(store, sync, config):
 
     def editor_data():
         data = request.form.to_dict()
+        # Los detalles opcionales no se envían cuando están ocultos; conserva su texto.
+        current = store.program(tenant())
+        for key in ('description', 'reward', 'conditions'):
+            if key not in request.form:
+                data[key] = current.get(key, '')
+        data['stamps_enabled'] = request.form.get('stamps_enabled') == 'yes'
         data['visible_fields'] = request.form.getlist('visible_fields')
         labels, values = request.form.getlist('field_label'), request.form.getlist('field_value')
-        data['custom_fields'] = [{'label': label, 'value': value}
-            for label, value in zip(labels, values) if label.strip() or value.strip()]
+        field_types = request.form.getlist('field_type')
+        data['custom_fields'] = [
+            {'label': label, 'value': value,
+             'type': field_types[index] if index < len(field_types) else 'text'}
+            for index, (label, value) in enumerate(zip(labels, values))
+            if label.strip() or value.strip()]
         return data
 
     @bp.post('/program/preview')
@@ -102,6 +112,21 @@ def create_business_blueprint(store, sync, config):
                     'SELECT 1 FROM media WHERE filename=? AND business_id=?', (program[key][7:],tenant())).fetchone():
                     raise PlatformError('La imagen no pertenece a tu negocio.')
         return render_template('platform/preview.html', program=program)
+
+    @bp.get('/art/preview/<int:balance>.png')
+    def stamp_preview_art(balance):
+        from services.card_art import render_progress_art
+        program = store.program(tenant())
+        requested_logo = request.args.get('logo')
+        if requested_logo:
+            if requested_logo != program['logo']:
+                abort(404)
+            program = dict(program, logo=requested_logo)
+        if not 0 <= balance <= program['goal']:
+            abort(404)
+        image = render_progress_art(program, balance, current_app.extensions['assets'],
+                                    current_app.extensions['uploads'])
+        return current_app.response_class(image, mimetype='image/png', headers={'Cache-Control': 'no-store'})
 
     @bp.get('/')
     def index():
@@ -263,7 +288,7 @@ def create_business_blueprint(store, sync, config):
                                published=criteria['published'],
                                matching=len(matches), available=len(available), page=page, pages=pages, links=links,
                                selection_token=signer().dumps(snapshot),
-                               selection_key=selection_key,
+                               selection_key=selection_key, reset_operation=uid(),
                                eligible=campaigns.eligible, campaigns=campaigns.history(tenant()))
 
     @bp.get('/scan')
@@ -271,6 +296,8 @@ def create_business_blueprint(store, sync, config):
         code = request.args.get('code', '').strip()[:128]
         card = store.card(tenant(), code) if code else None
         return render_template('platform/scan.html', card=card, code=code,
+                               program=store.card_program(tenant(), code, card) if card else None,
+                               rewards=store.earned_rewards(tenant(), code) if code else [],
                                history=store.history(tenant(), code) if code else [], operation_key=uid(),
                                cycle_starts=store.cycle_starts(tenant(), code) if code else [])
 
@@ -290,7 +317,8 @@ def create_business_blueprint(store, sync, config):
                 if is_test and request.form.get('confirm_test') != 'yes':
                     raise PlatformError('Confirma que es una operación de pruebas.')
                 store.movement(tenant(), cid, action, g.user['id'], quantity=request.form.get('quantity', '1'),
-                               test=is_test, operation_key=request.form.get('operation_key'))
+                               test=is_test, operation_key=request.form.get('operation_key'),
+                               reward_cycle=request.form.get('reward_cycle'))
             try:
                 if config.environment == 'test':
                     sync.request_sync(tenant(), cid)
@@ -341,12 +369,13 @@ def create_business_blueprint(store, sync, config):
         if request.form.get('confirm') != 'yes':
             raise PlatformError('Confirma el reinicio de los clientes seleccionados.')
         reason = request.form.get('reason', 'Reinicio masivo revisado')
+        operation = text(request.form.get('operation_key') or uid(), 'Operación', 60)
         loyalty, done = store.loyalty(), 0
         for cid in dict.fromkeys(ids):
             try:
                 card = store.card(tenant(), cid)
-                loyalty.restart_card(tenant(), cid, g.user['id'], reason, card['version'], uid())
-                done += 1
+                if loyalty.restart_card(tenant(), cid, g.user['id'], reason, card['version'], operation + ':' + cid):
+                    done += 1
             except PlatformError:
                 continue
         flash(f'{done} tarjeta(s) reiniciadas. Revisa el historial de cada cliente.')

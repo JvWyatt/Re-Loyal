@@ -343,9 +343,10 @@ QR ni aislamiento por local:
   como `legacy_snapshot`, sin atribuirles certeza que los datos no permiten reconstruir.
 - Publicación con política `finish` por defecto; `carry` y `reset` requieren impacto,
   operador, motivo, fingerprint vigente e idempotencia. Los premios ganados conservan
-  sus términos aunque cambie la promoción o se reinicie un ciclo.
-- Promociones temporales/mensuales, finalización y restauración; reinicio individual
-  y masivo revisado. El calendario se procesa mediante el servicio/worker existente.
+  sus términos y se pueden entregar por ciclo exacto aunque exista otro ciclo en curso.
+- Promociones temporales/mensuales, finalización y restauración; las automáticas solo
+  usan `finish` y cada ocurrencia mensual captura su base vigente. Reinicio individual
+  y masivo revisado e idempotente. El calendario usa el servicio/worker existente.
 - Editor compacto con pestañas progresivas, muestras de color, campos propios
   dinámicos y contenido esencial por defecto. Ficha de cliente y correo opcional;
   no se añadió proveedor de correo.

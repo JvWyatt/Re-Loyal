@@ -11,8 +11,9 @@ def image(uri, description):
 
 
 def balances(card):
+    current = int(not card['redeemed'] and card['stamps'] >= card['goal'])
     return {'remaining': max(0, card['goal']-card['stamps']),
-            'rewards': int(not card['redeemed'] and card['stamps'] >= card['goal'])}
+            'rewards': int(card.get('pending_rewards', current))}
 
 
 def field(path):
@@ -21,8 +22,7 @@ def field(path):
 
 def template(layout='balance_first'):
     owner = {'twoItems': {'startItem': field('object.accountName'), 'endItem': field('object.accountId')}}
-    balance = {'twoItems': {'startItem': field('object.loyaltyPoints.balance'),
-                            'endItem': field('object.secondaryLoyaltyPoints.balance')}}
+    balance = {'oneItem': {'item': field('object.loyaltyPoints.balance')}}
     return {'cardTemplateOverride': {'cardRowTemplateInfos':
         [owner, balance] if layout == 'holder_first' else [balance, owner]}}
 
@@ -43,7 +43,7 @@ def object_payload(program, card, class_id, object_id, public_url=''):
             'accountName': card['name'], 'accountId': card['id'],
             'barcode': {'type': 'QR_CODE', 'value': card['id']},
             'loyaltyPoints': {'label': 'Restantes', 'balance': {'int': balance['remaining']}},
-            'secondaryLoyaltyPoints': {'label': 'Premios', 'balance': {'int': balance['rewards']}},
+            'secondaryLoyaltyPoints': None,
             'textModulesData': card_modules(program, card), 'heroImage': None,
             'imageModulesData': ([{'id': 'reward_image', 'mainImage': image(program['wallet_reward_image'],
                                  'Recompensa')} ] if program.get('wallet_reward_image') else [])}
@@ -62,7 +62,7 @@ def preview(program, card=None):
             'logo': cls['programLogo']['sourceUri']['uri'], 'hero': program.get('hero', ''),
             'holder': obj['accountName'], 'code': obj['accountId'],
             'remaining': obj['loyaltyPoints']['balance']['int'],
-            'rewards': obj['secondaryLoyaltyPoints']['balance']['int'],
-            'remaining_label': obj['loyaltyPoints']['label'], 'rewards_label': obj['secondaryLoyaltyPoints']['label'],
+            'rewards': balances(card)['rewards'],
+            'remaining_label': obj['loyaltyPoints']['label'], 'rewards_label': 'Premios',
             'layout': program.get('front_layout', 'balance_first'),
             'details': cls['textModulesData']+obj['textModulesData']}

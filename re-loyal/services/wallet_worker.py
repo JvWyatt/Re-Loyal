@@ -89,8 +89,8 @@ class WalletWorker:
                     (bid, payload['campaign'], payload['recipient'])).fetchone()
             if not row:
                 return 'cancelled', 'Destinatario eliminado.'
-            if row['status'] in ('accepted', 'failed', 'skipped'):
-                return ('done' if row['status'] == 'accepted' else 'failed'), None
+            if row['status'] in ('accepted', 'failed', 'skipped', 'expired'):
+                return ('done' if row['status'] in ('accepted', 'expired') else 'failed'), None
             reconcile = payload.get('reconcile', False) or row['status'] in ('sending', 'unknown')
             if row['lease_until'] > int(time.time()):
                 return 'queued', 'Lease de destinatario aún activo.'
@@ -109,14 +109,16 @@ class WalletWorker:
             status = result['status']
             if status == 'unknown':
                 return ('uncertain', 'No se reenvía automáticamente.') if reconcile else ('queued', 'Comprobar mediante GET; no reenviar.')
-            return ('done', None) if status == 'accepted' else ('failed', 'No enviado.')
+            return ('done', None) if status in ('accepted', 'expired') else ('failed', 'No enviado.')
         if kind == 'push':
             from services.push import PushCampaigns
             result = PushCampaigns(self.store).deliver(bid, payload['delivery'])
             if result in ('sent', 'gone', 'expired', 'cancelled'):
                 return 'done', None
+            if result == 'unknown':
+                return 'uncertain', 'Resultado push incierto; no se reenvía automáticamente.'
             if result == 'failed':
-                return 'failed', 'Aviso push no entregado.'
+                return 'failed', 'Aviso push rechazado; requiere revisión manual.'
             return 'queued', 'Aviso push pendiente.'
         if kind == 'cleanup':
             from services.push import PushCampaigns

@@ -1,11 +1,12 @@
 {% set view=wallet_preview(program,card if card else none) %}
+{% set stamps=card.stamps if card else 0 %}
 <div id="card-preview" class="wallet-preview">
-<article class="loyalty-card wallet-front {{ view.layout }}" style="--card-bg:{{ view.background }};--card-ink:{{ view.ink }}">
-  <header class="wallet-brand"><img src="{{ view.logo }}" alt="Logo de {{ view.business }}"><span>{{ view.business }}<small>{{ view.name }}</small></span></header>
-  <div class="wallet-fields"><div class="wallet-balances"><div aria-label="Sellos restantes"><span>{{ view.remaining_label }}</span><strong>{{ view.remaining }}</strong></div><div aria-label="Recompensas disponibles"><span>{{ view.rewards_label }}</span><strong>{{ view.rewards }}</strong></div></div>
-  <div class="wallet-holder"><div><span>Titular</span><strong>{{ view.holder }}</strong></div><div><span>Código de tarjeta</span><strong class="wallet-id">{{ view.code }}</strong></div></div></div>
-  <div class="card-code"><img class="qr" src="{{ qr if qr else preview_qr }}" alt="{{ 'QR individual de tu tarjeta' if card else 'QR de muestra, no válido para operaciones' }}" width="176" height="176"></div>
-  {% if view.hero %}<img class="wallet-hero" src="{{ view.hero }}" alt="Imagen de {{ view.name }}">{% endif %}
+<article class="loyalty-card wallet-front wallet-consumer-front" style="--card-bg:{{ view.background }};--card-ink:{{ view.ink }}">
+  <header class="wallet-title"><img src="{{ view.logo }}" alt="Logo de {{ view.business }}"><span>{{ view.business }}</span><strong>{{ view.name }}</strong></header>
+  <div class="card-code"><img class="qr" src="{{ qr if qr else preview_qr }}" alt="{{ 'QR individual de tu tarjeta' if card else 'QR de muestra, no válido para operaciones' }}" width="210" height="210"></div>
+  <p class="barcode-caption">{{ card.id if card else 'Tarjeta de fidelización' }}</p>
+  <div class="wallet-remaining"><span>{{ view.remaining_label }}</span><strong>{{ view.remaining }}</strong></div>
+  {% if program.get('stamps_enabled',True) %}<img class="stamp-art" src="{{ stamp_preview(stamps) }}" alt="Cartilla: {{ stamps }} de {{ card.goal if card else program.goal }} sellos obtenidos">{% elif view.hero %}<img class="wallet-hero" src="{{ view.hero }}" alt="Imagen de {{ view.name }}">{% endif %}
 </article>
-{% if view.details %}<details class="wallet-details"><summary>Detalles de la tarjeta</summary>{% for field in view.details %}<div><small>{{ field.header }}</small><p>{{ field.body }}</p></div>{% endfor %}{% if program.reward_image %}<img class="reward-picture" src="{{ program.reward_image }}" alt="Recompensa del programa">{% endif %}</details>{% endif %}
+{% if view.details %}<details class="wallet-details"><summary>Detalles de la tarjeta</summary>{% for field in view.details %}<section class="wallet-detail-card" style="--card-bg:{{ view.background }};--card-ink:{{ view.ink }}"><strong>{{ field.header }}</strong><p>{{ field.body }}</p></section>{% endfor %}{% if program.reward_image %}<img class="reward-picture" src="{{ program.reward_image }}" alt="Recompensa del programa">{% endif %}</details>{% endif %}
 </div>

@@ -41,33 +41,43 @@ def local_image(uri, assets, uploads):
 
 
 def render_progress_art(program, balance, assets, uploads, card=None):
+    """Cartilla compartida: logo color/escala de grises, sin PII ni otra contabilidad."""
     goal = program['goal']
-    # Formato recomendado por Google Wallet para la imagen principal (hero).
+    balance = max(0, min(int(balance), goal))
     width, height = 1032, 812
-    image = Image.new('RGB', (width, height), program['primary'])
+    background = program['primary']
+    image = Image.new('RGBA', (width, height), background)
     draw = ImageDraw.Draw(image)
-    ink = program['secondary']
-    draw.text((40, 34), program['name'][:38], fill=ink, font=font(34))
-    # Dos filas para metas grandes; Wallet conserva el marco y escala el banner.
-    cols = min(goal, 10)
+    ink = contrast_color(background)
+    rgb = tuple(int(background[index:index + 2], 16) for index in (1, 3, 5))
+    muted = tuple(round(channel * .42 + 255 * .58) for channel in rgb)
+    logo = local_image(program['logo'], assets, uploads)
+    if logo is None and program['logo'].startswith('https://'):
+        logo = public_image(program['logo'])
+    # Una sola fila cuando cabe; en metas grandes se distribuye en varias filas uniformes.
+    cols = min(goal, 8)
     rows = (goal + cols - 1) // cols
-    cell = min(150, 940 // cols, 250 // rows)
-    for i in range(goal):
-        x, y = 46 + (i % cols) * (cell + 8), 110 + (i // cols) * (cell + 8)
-        key = 'final' if i == goal - 1 and i < balance else ('stamp' if i < balance else 'empty')
-        stamp = local_image(program.get(key, ''), assets, uploads)
-        if stamp:
-            stamp.thumbnail((cell, cell))
-            image.paste(stamp, (x, y), stamp)
-        else:
-            draw.ellipse((x, y, x + cell - 8, y + cell - 8), outline=ink,
-                         fill=ink if i < balance else None, width=4)
-    draw.text((40, height - 74), f'{balance}/{goal} sellos', fill=ink, font=font(30))
-    if card:
-        draw.text((40, height - 190), card['name'][:40], fill=ink, font=font(28))
-        draw.text((40, height - 140), program['reward'][:50], fill=ink, font=font(24))
+    cell = min(140, 900 // cols, 560 // rows)
+    step = min(220, 960 // cols) if cols > 1 else 0
+    grid_width = (cols - 1) * step + cell
+    start_x, start_y = (width - grid_width) // 2, (height - rows * cell - (rows - 1) * 46) // 2
+    for index in range(goal):
+        row, column = divmod(index, cols)
+        x, y = start_x + column * step, start_y + row * (cell + 46)
+        earned = index < balance
+        draw.ellipse((x, y, x + cell, y + cell), fill=background,
+                     outline=ink if earned else muted, width=4)
+        if logo is not None:
+            mark = logo.convert('RGBA')
+            if not earned:
+                alpha = mark.getchannel('A').point(lambda value: round(value * .28))
+                mark = Image.blend(Image.new('RGBA', mark.size, (*muted, 255)),
+                                   mark.convert('L').convert('RGBA'), .65)
+                mark.putalpha(alpha)
+            mark.thumbnail((cell - 24, cell - 24), Image.Resampling.LANCZOS)
+            image.alpha_composite(mark, (x + (cell - mark.width) // 2, y + (cell - mark.height) // 2))
     output = io.BytesIO()
-    image.save(output, 'PNG', optimize=True)
+    image.convert('RGB').save(output, 'PNG', optimize=True)
     return output.getvalue()
 
 

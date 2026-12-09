@@ -1,4 +1,4 @@
-from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, session, url_for
 from domain.program import EnrollmentConflict, PlatformError
 
 from services.card_art import render_card
@@ -22,6 +22,7 @@ def create_customer_blueprint(store, sync):
 
     def context(slug):
         business = store.business(slug=slug)
+        g.customer_slug = slug
         program = store.program(business['id'], True)
         return business, program
 
@@ -71,12 +72,16 @@ def create_customer_blueprint(store, sync):
             flash('Tu tarjeta anterior fue eliminada del local. Puedes registrarte de nuevo.')
             return redirect(url_for('customer.enroll', slug=slug))
         c = current_card(b)
+        p = store.card_program(b['id'], c['id'], c)
+        rewards = [reward for reward in store.earned_rewards(b['id'], c['id'])
+                   if reward['status'] == 'pending']
         try:
             link = sync.link(b['id'], c['id'])
         except WalletError:
             link = None
         return render_template('platform/card.html', business=b, program=p, card=c, slug=slug,
-                               qr=qr_data(c['id']), link=link,
+                               qr=qr_data(c['id']), link=link, rewards=rewards,
+                               stamp_preview=lambda balance, logo=None: url_for('customer.stamp_art', slug=slug, balance=balance),
                                recovery=session.get('recovery:' + b['id']))
 
     @bp.post('/wallet')
@@ -87,10 +92,24 @@ def create_customer_blueprint(store, sync):
         attempt_sync(b['id'], c['id'])
         return redirect(url_for('customer.card', slug=slug), 303)
 
+    @bp.get('/art/stamps/<int:balance>.png')
+    def stamp_art(slug, balance):
+        from services.card_art import render_progress_art
+        b, _ = context(slug)
+        if not session.get('card:' + b['id']):
+            abort(404)
+        c = current_card(b)
+        p = store.card_program(b['id'], c['id'], c)
+        if not p.get('stamps_enabled', True) or balance != c['stamps'] or not 0 <= balance <= c['goal']:
+            abort(404)
+        image = render_progress_art(p, balance, current_app.extensions['assets'], current_app.extensions['uploads'])
+        return current_app.response_class(image, mimetype='image/png', headers={'Cache-Control': 'private, max-age=300'})
+
     @bp.get('/card.png')
     def download(slug):
-        b, p = context(slug)
+        b, _ = context(slug)
         c = current_card(b)
+        p = store.card_program(b['id'], c['id'], c)
         image = render_card(p, c['stamps'], current_app.extensions['assets'], current_app.extensions['uploads'], c)
         return current_app.response_class(image, mimetype='image/png',
                                          headers={'Content-Disposition': 'attachment; filename=mi-tarjeta.png'})

@@ -10,12 +10,9 @@
 {% if card %}
 <section class="panel">
   <div class="heading"><div><h2>{{ card.name }}</h2><small>{{ card.phone }} · Ciclo {{ card.cycle }}</small></div><span class="badge">{{ card.stamps }}/{{ card.goal }} sellos</span></div>
-  <p>{{ 'Recompensa entregada' if card.redeemed else ('Recompensa disponible' if card.stamps>=card.goal else 'Faltan ' ~ (card.goal-card.stamps) ~ ' sellos') }}</p>
-  <div class="actions">
-    {% if not card.redeemed and card.stamps<card.goal %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='stamp') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation_key" value="{{ operation_key }}"><button>Dar un sello +</button></form>{% endif %}
-    {% if not card.redeemed and card.stamps>=card.goal %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='redeem') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation_key" value="{{ operation_key }}"><button>Confirmar recompensa entregada</button></form>{% endif %}
-  </div>
-  {% if card.redeemed %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='cycle') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cycle" value="{{ card.cycle }}"><label class="check"><input type="checkbox" name="confirm" value="yes" required> La recompensa ya fue entregada. Empezar el siguiente ciclo sin borrar el historial.</label><button>Comenzar nuevo ciclo</button></form>{% endif %}
+  <p>{{ 'Recompensa del ciclo entregada' if card.redeemed else ('Recompensa del ciclo disponible' if card.stamps>=card.goal else 'Faltan ' ~ (card.goal-card.stamps) ~ ' sellos') }} · {{ program.reward }}</p>
+  {% if not card.redeemed and card.stamps<card.goal %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='stamp') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation_key" value="{{ operation_key }}"><button>Dar un sello +</button></form>{% endif %}
+  {% if card.redeemed %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='cycle') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cycle" value="{{ card.cycle }}"><label class="check"><input type="checkbox" name="confirm" value="yes" required> La recompensa del ciclo actual ya fue entregada. Empezar el siguiente ciclo sin borrar el historial.</label><button>Comenzar nuevo ciclo</button></form>{% endif %}
   {% if test_tools %}
   <details class="test-panel"><summary>Probar el ciclo de fidelización</summary>
     <p class="hint">Solo pruebas. Omite el límite diario y queda registrado en el historial. Si usas Wallet REAL, también actualizará ese pase.</p>
@@ -25,13 +22,14 @@
       <label>Sellos a añadir<input name="quantity" type="number" min="1" max="{{ card.goal-card.stamps }}" value="{{ card.goal-card.stamps }}" required></label>
       <label class="check"><input type="checkbox" name="confirm_test" value="yes" required> Confirmo que es una prueba.</label><button class="secondary">Añadir sellos de prueba</button>
     </form>
-    {% elif card.redeemed %}
-    <p>Usa «Comenzar nuevo ciclo» después de confirmar la entrega de la recompensa.</p>
+    {% elif card.redeemed %}<p>Usa «Comenzar nuevo ciclo» después de confirmar la entrega de la recompensa.</p>
     {% else %}<p>Entrega la recompensa para probar un nuevo ciclo.</p>{% endif %}
   </details>
   {% endif %}
   <details><summary>Estado de Google Wallet</summary><p class="hint">{{ 'Actualizada' if card.wallet_state=='ready' else ('Sincronización pendiente' if card.wallet_state=='pending' else 'No habilitada en DEMO') }} · {{ 'Guardada en Google' if card.has_users else 'Guardado no confirmado' }}</p>{% if card.wallet_error %}<p class="warning">{{ card.wallet_error }}</p>{% endif %}{% if mode=='real' %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='sync') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Comprobar o actualizar</button></form>{% endif %}<small class="url">{{ card.id }}</small></details><div class="actions"><a class="danger-link" href="{{ url_for('business.delete_customer',cid=card.id) }}">Eliminar cliente</a></div>
 </section>
+{% set pending=rewards|selectattr('status','equalto','pending')|list %}
+{% if pending %}<section class="panel"><h2>Recompensas por entregar</h2>{% for reward in pending %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='redeem') }}" class="list-row"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation_key" value="{{ operation_key }}-r{{ reward.cycle }}"><input type="hidden" name="reward_cycle" value="{{ reward.cycle }}"><span><strong>{{ reward.reward_label }}</strong><small>Ciclo {{ reward.cycle }}</small></span><button class="secondary">Confirmar entrega</button></form>{% endfor %}<p class="hint">Cada entrega se registra en el ciclo donde se ganó; no modifica el avance del ciclo actual.</p></section>{% endif %}
 <section class="panel"><h2>Historial de la tarjeta</h2>{% for item in history %}<div class="list-row"><span>{{ (item.quantity|string) ~ (' sello' if item.quantity==1 else ' sellos') if item.kind=='stamp' else 'Recompensa entregada' }} · Ciclo {{ item.cycle }}{% if item.test %} <span class="badge">Prueba</span>{% endif %}</span><time>{{ item.created_at[:16]|replace('T',' ') }} UTC</time></div>{% else %}<p class="muted">Todavía sin movimientos.</p>{% endfor %}</section>
 {% endif %}
 {% if cycle_starts %}<details class="panel"><summary>Ciclos de prueba iniciados</summary>{% for cycle in cycle_starts %}<div class="list-row"><span>Ciclo {{ cycle.cycle }} · Prueba</span><time>{{ cycle.created_at[:16]|replace('T',' ') }} UTC</time></div>{% endfor %}</details>{% endif %}

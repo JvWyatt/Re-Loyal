@@ -3,6 +3,7 @@ import re
 import time
 import hashlib
 import json
+from datetime import datetime, timezone
 
 from domain.program import PlatformError, text
 from services.google_wallet import GoogleWallet, WalletError, WalletMessageRejected
@@ -12,7 +13,7 @@ from repositories.jobs import enqueue
 SEGMENTS = {'eq': 'Igual a', 'gt': 'Mayor que', 'lt': 'Menor que', 'between': 'Entre'}
 STATUS = {'draft': 'Por confirmar', 'queued': 'Pendiente', 'sending': 'Procesando',
           'accepted': 'Aceptado por Google', 'unknown': 'Resultado incierto',
-          'failed': 'No enviado', 'skipped': 'Omitido'}
+          'failed': 'No enviado', 'skipped': 'Omitido', 'expired': 'Caducado'}
 
 
 class WalletCampaigns:
@@ -209,6 +210,14 @@ class WalletCampaigns:
                     return
             elif recipient['status'] != 'queued':
                 return
+            if not reconcile and content['expires_at']:
+                expires = datetime.fromisoformat(content['expires_at'])
+                if expires.tzinfo is None:
+                    expires = expires.replace(tzinfo=timezone.utc)
+                if expires <= datetime.now(timezone.utc):
+                    db.execute("UPDATE wallet_recipients SET status='expired',lease_until=0,error=NULL WHERE id=?",
+                               (recipient_id,))
+                    return
             card = self.store._card(db, bid, recipient['card_id'])
             if card['object_id'] != recipient['object_id']:
                 db.execute('UPDATE wallet_recipients SET status=?,error=? WHERE id=?',

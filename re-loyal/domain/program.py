@@ -1,12 +1,13 @@
 """Validación compartida del editor y reglas de publicación."""
 import re
+from datetime import date
 from urllib.parse import urlparse
 
 ASSETS = frozenset({'gol_dorado_logo.png', 'gol_dorado_sello_vacio.png',
                     'gol_dorado_sello_normal.png', 'gol_dorado_sello_final.png'})
 
 # Contenido mínimo por defecto en la tarjeta; el resto es opcional.
-DEFAULT_VISIBLE = ('reward', 'status', 'remaining')
+DEFAULT_VISIBLE = ()
 
 
 class PlatformError(ValueError):
@@ -37,15 +38,29 @@ def information_fields(data):
     for field in custom:
         if not isinstance(field, dict):
             raise PlatformError('Campo informativo inválido.')
-        result.append({'label': text(field.get('label'), 'Título del campo', 30),
-                       'value': text(field.get('value'), 'Contenido del campo', 300)})
+        field_type = field.get('type', 'text')
+        if field_type not in ('text', 'date', 'quantity'):
+            raise PlatformError('Tipo de campo informativo inválido.')
+        label = text(field.get('label'), 'Título del campo', 30)
+        value = text(field.get('value'), 'Contenido del campo', 300)
+        if field_type == 'date':
+            if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', value):
+                raise PlatformError('Contenido del campo: usa una fecha en formato YYYY-MM-DD.')
+            try:
+                value = date.fromisoformat(value).isoformat()
+            except ValueError:
+                raise PlatformError('Contenido del campo: introduce una fecha real.') from None
+        elif field_type == 'quantity' and not re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,2})?', value):
+            raise PlatformError('Contenido del campo: usa una cantidad no negativa con hasta 9 enteros y 2 decimales.')
+        result.append({'label': label, 'value': value, 'type': field_type})
     return list(dict.fromkeys(chosen)), result
 
 
 def class_modules(program):
     visible = program.get('visible_fields', list(DEFAULT_VISIBLE))
-    modules = [{'id': key, 'header': title, 'body': program[key]}
-               for key, title in (('description', 'Programa'), ('conditions', 'Condiciones')) if key in visible]
+    # Las condiciones varían por ciclo: nunca se publican en la clase compartida.
+    modules = [{'id': 'description', 'header': 'Programa', 'body': program['description']}
+               ] if 'description' in visible else []
     modules.extend({'id': f'custom_{i}', 'header': field['label'], 'body': field['value']}
                    for i, field in enumerate(program.get('custom_fields', [])))
     return modules
@@ -56,7 +71,8 @@ def card_modules(program, card):
     state = 'Recompensa entregada' if card['redeemed'] else ('Recompensa disponible' if card['stamps'] >= card['goal'] else 'En progreso')
     return [{'id': key, 'header': title, 'body': value} for key, title, value in (
         ('reward', 'Recompensa', program['reward']), ('status', 'Estado', state),
-        ('remaining', 'Sellos restantes', str(max(0, card['goal'] - card['stamps'])))) if key in visible]
+        ('remaining', 'Sellos restantes', str(max(0, card['goal'] - card['stamps']))),
+        ('conditions', 'Condiciones', program['conditions'])) if key in visible]
 
 
 def text(value, label, limit=200):
@@ -125,6 +141,10 @@ def validate_program(data):
     result['front_layout'] = data.get('front_layout', 'balance_first')
     if result['front_layout'] not in ('balance_first', 'holder_first'):
         raise PlatformError('Distribución de tarjeta inválida.')
+    stamps_enabled = data.get('stamps_enabled', True)
+    if not isinstance(stamps_enabled, bool):
+        raise PlatformError('Opción de sellos gráficos inválida.')
+    result['stamps_enabled'] = stamps_enabled
     result['visible_fields'], result['custom_fields'] = information_fields(data)
     return result
 
@@ -137,5 +157,5 @@ def default_program(name='Gol Dorado', logo=''):
             'conditions': 'Máximo un sello al día. Canjea la recompensa antes de comenzar el siguiente ciclo.',
             'primary': '#183E37', 'secondary': '#D9E9B4',
             'logo': logo or '/assets/gol_dorado_logo.png',
-            'empty': '', 'stamp': '', 'final': '', 'reward_image': '',
+            'empty': '', 'stamp': '', 'final': '', 'reward_image': '', 'stamps_enabled': True,
             'visible_fields': list(DEFAULT_VISIBLE), 'custom_fields': []}

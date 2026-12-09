@@ -12,13 +12,14 @@
       <label>Condiciones<textarea name="conditions" required maxlength="1000">{{ published.conditions if published else '' }}</textarea></label>
       <div class="field-pair"><label>Inicio<input type="datetime-local" name="start_at" required></label><label>Fin<input type="datetime-local" name="end_at" required></label></div>
       <label>Repetición<select name="recurrence"><option value="none">Una sola vez</option><option value="monthly">Cada mes</option></select></label>
-      <label>Al cambiar con tarjetas en curso<select name="policy"><option value="finish">Terminar el ciclo con las condiciones originales</option><option value="carry">Trasladar el avance al ciclo nuevo</option><option value="reset">Reiniciar el ciclo</option></select></label>
+      <input type="hidden" name="policy" value="finish"><p class="hint">Los ciclos con avance conservan sus condiciones originales. Trasladar o reiniciar avance solo se puede hacer desde la revisión manual del programa, con el impacto vigente.</p>
       <button>Programar promoción</button>
     </form>
   </section>
   <section class="panel">
     <div class="heading"><h2>Calendario</h2><span class="badge">{{ promotions|length }}</span></div>
-    {% for promotion in promotions %}<div class="list-row"><span><strong>{{ promotion.name }}</strong><small>{{ promotion.start_at[:16] }} → {{ promotion.end_at[:16] }} · {{ 'mensual' if promotion.recurrence=='monthly' else 'única' }} · {{ promotion.state }}</small></span>{% if promotion.state in ('scheduled','active') %}<form method="post" action="{{ url_for('business.finish_promotion', pid=promotion.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="quiet">Finalizar</button></form>{% endif %}</div>{% else %}<p class="hint">Todavía no hay promociones programadas.</p>{% endfor %}
+    {% set states={'scheduled':'Programada','active':'Activa','ended':'Finalizada','cancelled':'Cancelada'} %}
+    {% for promotion in promotions %}<div class="list-row"><span><strong>{{ promotion.name }}</strong><small><time>{{ promotion.start_at[:16].replace('T',' ') }}</time> → <time>{{ promotion.end_at[:16].replace('T',' ') }}</time> · {{ 'mensual' if promotion.recurrence=='monthly' else 'única' }}</small></span><span class="badge">{{ states.get(promotion.state,promotion.state) }}</span>{% if promotion.state in ('scheduled','active') %}<details class="inline-confirm"><summary>Finalizar</summary><form method="post" action="{{ url_for('business.finish_promotion', pid=promotion.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="quiet">Confirmar finalización</button></form></details>{% endif %}</div>{% else %}<div class="empty-state"><h3>Sin promociones programadas</h3><p>Crea una cuando quieras ofrecer condiciones temporales.</p></div>{% endfor %}
   </section>
 </div>
 {% endblock %}

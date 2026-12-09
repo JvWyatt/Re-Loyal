@@ -54,7 +54,7 @@ def register_platform(app, config, db_path, asset_dir):
                     g.business_id = None
                     session.pop('managed_business_id', None)
         csrf_token()
-        if request.method == 'POST':
+        if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
             require_csrf()
 
     @app.context_processor
@@ -75,6 +75,8 @@ def register_platform(app, config, db_path, asset_dir):
                 'public_art': bool(config.asset_base or config.public_base.startswith('https://')),
                 'push_status': push_readiness(config),
                 'wallet_preview': wallet_preview, 'preview_qr': qr_data('VISTA-PREVIA'),
+                'stamp_preview': lambda p=None, balance=0: (url_for('customer.stamp_art', slug=g.get('customer_slug'), balance=balance)
+                    if g.get('customer_slug') else '/business/art/preview/' + str(balance) + '.png'),
                 'app_environment': config.environment,
                 'admin_managing': admin_managing, 'build': app.config['BUILD_ID']}
 

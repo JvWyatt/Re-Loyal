@@ -308,20 +308,30 @@ class PlatformService:
         with self.repo.read() as db:
             return self._card(db, bid, cid)
 
+    def card_program(self, bid, cid, card=None):
+        """Programa de presentación con las condiciones del ciclo del titular."""
+        with self.repo.read() as db:
+            card = card or self._card(db, bid, cid)
+            return self.loyalty().card_program(db, bid, card)
+
     @staticmethod
     def _card(db, bid, cid):
-        row = db.execute('SELECT * FROM cards WHERE business_id=? AND id=?', (bid, cid)).fetchone()
+        row = db.execute('''SELECT c.*,(SELECT COUNT(*) FROM earned_rewards r
+            WHERE r.business_id=c.business_id AND r.card_id=c.id AND r.status='pending') AS pending_rewards
+            FROM cards c WHERE c.business_id=? AND c.id=?''', (bid, cid)).fetchone()
         if not row:
             raise PlatformError('Tarjeta no disponible. Inscríbete o recupera tu acceso.')
         return dict(row)
 
     def cards(self, bid, query=''):
         with self.repo.read() as db:
-            return [dict(r) for r in db.execute('''SELECT * FROM cards WHERE business_id=?
-                AND (instr(lower(name),lower(?))>0 OR instr(phone,?)>0 OR id=?) ORDER BY created_at DESC''',
+            return [dict(r) for r in db.execute('''SELECT c.*,(SELECT COUNT(*) FROM earned_rewards r
+                WHERE r.business_id=c.business_id AND r.card_id=c.id AND r.status='pending') AS pending_rewards
+                FROM cards c WHERE c.business_id=?
+                AND (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR c.id=?) ORDER BY c.created_at DESC''',
                 (bid, query, query, query))]
 
-    def movement(self, bid, cid, kind, actor_id, *, quantity=1, test=False, operation_key=None):
+    def movement(self, bid, cid, kind, actor_id, *, quantity=1, test=False, operation_key=None, reward_cycle=None):
         if kind not in ('stamp', 'redeem'):
             raise PlatformError('Operación inválida.')
         if not re.fullmatch(r'[0-9]{1,2}', str(quantity)) or not 1 <= int(quantity) <= 30:
@@ -331,44 +341,69 @@ class PlatformService:
             raise PlatformError('Los sellos personalizados requieren iniciar con --loyalty-tests.')
         if quantity != 1 and (not test or kind != 'stamp'):
             raise PlatformError('La cantidad personalizada solo corresponde a sellos de prueba.')
+        if reward_cycle not in (None, ''):
+            if kind != 'redeem' or not re.fullmatch(r'[0-9]+', str(reward_cycle)) or int(reward_cycle) < 1:
+                raise PlatformError('Ciclo de recompensa inválido.')
+            reward_cycle = int(reward_cycle)
+        else:
+            reward_cycle = None
         operation_key = text(operation_key or uid(), 'Operación', 80)
         with self.repo.transaction() as db:
             self.authorize_operator(db, bid, actor_id)
             previous = db.execute('SELECT * FROM movements WHERE business_id=? AND operation_key=?',
                                   (bid, operation_key)).fetchone()
             if previous:
-                if (previous['card_id'], previous['kind'], previous['quantity'], previous['test']) != (cid, kind, quantity, int(test)):
+                if ((previous['card_id'], previous['kind'], previous['quantity'], previous['test'])
+                        != (cid, kind, quantity, int(test))
+                        or (reward_cycle is not None and previous['cycle'] != reward_cycle)):
                     raise PlatformError('La operación ya se utilizó para otros datos.')
                 return
             card = self._card(db, bid, cid)
-            if card['redeemed']:
-                raise PlatformError('Esta recompensa ya fue entregada. Tarjeta completada.')
-            if kind == 'stamp' and card['stamps'] >= card['goal']:
-                raise PlatformError('Recompensa conseguida. Registra su entrega.')
-            if kind == 'redeem' and card['stamps'] < card['goal']:
-                raise PlatformError('Todavía faltan sellos para entregar la recompensa.')
-            if kind == 'stamp' and card['stamps'] + quantity > card['goal']:
-                raise PlatformError(f"Solo faltan {card['goal'] - card['stamps']} sellos. No se excedió la meta.")
+            from services.loyalty_programs import LoyaltyPrograms
+            loyalty = LoyaltyPrograms(self)
+            target_cycle = card['cycle']
+            if kind == 'stamp':
+                if card['redeemed']:
+                    raise PlatformError('Esta recompensa ya fue entregada. Tarjeta completada.')
+                if card['stamps'] >= card['goal']:
+                    raise PlatformError('Recompensa conseguida. Registra su entrega.')
+                if card['stamps'] + quantity > card['goal']:
+                    raise PlatformError(f"Solo faltan {card['goal'] - card['stamps']} sellos. No se excedió la meta.")
+            else:
+                target_cycle = reward_cycle or card['cycle']
+                if target_cycle == card['cycle']:
+                    if card['redeemed']:
+                        raise PlatformError('Esta recompensa ya fue entregada. Tarjeta completada.')
+                    if card['stamps'] < card['goal']:
+                        raise PlatformError('Todavía faltan sellos para entregar la recompensa.')
+                    # También cubre snapshots antiguos que aún no tenían derecho materializado.
+                    loyalty.reward(db, card)
+                reward = db.execute('''SELECT id FROM earned_rewards
+                    WHERE business_id=? AND card_id=? AND cycle=? AND status='pending' ''',
+                    (bid, cid, target_cycle)).fetchone()
+                if not reward:
+                    raise PlatformError('Esa recompensa no está disponible o ya fue entregada.')
             day = datetime.now().astimezone().date().isoformat()
             if kind == 'stamp' and not test and db.execute('''SELECT 1 FROM movements
                 WHERE business_id=? AND card_id=? AND kind='stamp' AND day=? AND test=0''', (bid, cid, day)).fetchone():
                 raise PlatformError('Ya recibió un sello hoy. Máximo uno por día, también entre ciclos.')
             try:
                 db.execute('INSERT INTO movements VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                           (uid(), bid, cid, kind, datetime.now().astimezone().date().isoformat(), actor_id, now(),
-                            quantity, card['cycle'], int(test), operation_key))
+                           (uid(), bid, cid, kind, day, actor_id, now(),
+                            quantity, target_cycle, int(test), operation_key))
             except sqlite3.IntegrityError:
                 raise PlatformError('Operación ya registrada hoy. Máximo un sello diario.') from None
-            field = f'stamps=stamps+{quantity}' if kind == 'stamp' else 'redeemed=1'
+            if kind == 'stamp':
+                field = f'stamps=stamps+{quantity}'
+            else:
+                # Un premio anterior no cambia el estado de canje del ciclo actual.
+                field = 'redeemed=1' if target_cycle == card['cycle'] else 'redeemed=redeemed'
             db.execute(f'''UPDATE cards SET {field},version=version+1,wallet_state=?,next_attempt=0
                 WHERE business_id=? AND id=?''', ('pending' if self.config.mode == 'real' else 'disabled', bid, cid))
-            from services.loyalty_programs import LoyaltyPrograms
-            loyalty = LoyaltyPrograms(self)
             if kind == 'redeem':
-                # El derecho ganado se marca entregado en su ciclo exacto y queda protegido.
                 db.execute('''UPDATE earned_rewards SET status='redeemed',redeemed_at=?
                     WHERE business_id=? AND card_id=? AND cycle=? AND status='pending' ''',
-                           (now(), bid, cid, card['cycle']))
+                           (now(), bid, cid, target_cycle))
             else:
                 loyalty.reward(db, self._card(db, bid, cid))
             self.event(db, bid, cid, kind)
@@ -455,7 +490,7 @@ class PlatformService:
         with self.repo.read() as db:
             return {'stamps': db.execute("SELECT COALESCE(SUM(quantity),0) FROM movements WHERE business_id=? AND kind='stamp'", (bid,)).fetchone()[0],
                     'rewards': db.execute("SELECT COUNT(*) FROM movements WHERE business_id=? AND kind='redeem'", (bid,)).fetchone()[0]
-                    + db.execute('SELECT COUNT(*) FROM cards WHERE business_id=? AND stamps>=goal AND redeemed=0', (bid,)).fetchone()[0]}
+                    + db.execute("SELECT COUNT(*) FROM earned_rewards WHERE business_id=? AND status='pending'", (bid,)).fetchone()[0]}
 
     def update_customer(self, bid, cid, data):
         name = text(data.get('name', ''), 'Nombre', 80)
@@ -501,8 +536,13 @@ class PlatformService:
 
     def earned_rewards(self, bid, cid):
         with self.repo.read() as db:
-            return [dict(r) for r in db.execute('''SELECT * FROM earned_rewards WHERE business_id=? AND card_id=?
-                ORDER BY cycle DESC''', (bid, cid))]
+            rewards = []
+            for row in db.execute('''SELECT * FROM earned_rewards WHERE business_id=? AND card_id=?
+                ORDER BY cycle DESC''', (bid, cid)):
+                reward = dict(row)
+                reward['reward_label'] = json.loads(reward['terms']).get('reward', 'Recompensa')
+                rewards.append(reward)
+            return rewards
 
     def customer_audit(self, bid, cid):
         with self.repo.read() as db:

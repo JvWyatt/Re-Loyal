@@ -2,6 +2,12 @@
 
 ## Estado vigente — producto visual y esquema v6
 
+El [editor visual vigente](editor-visual.md) sustituye el formulario y su preview
+separado por controles directos en Tarjeta/Detalles. Conserva el mismo contrato
+`validate_program` y mapper de publicación; los campos propios tipados persisten
+en el JSON del programa sin otra migración. Fecha/cantidad siguen siendo módulos
+informativos de Wallet, no modifican su ledger ni configuran vencimientos.
+
 El [informe de rediseño](redisenio-producto.md) y [ADR 0004](adr/0004-producto-visual-wallet-pwa.md)
 amplían las etapas 0–2: AppShell adaptativo, mapper único en services/wallet_design.py,
 imágenes cargadas desde dispositivo, saldos nativos y un mensaje propio vigente con
@@ -54,7 +60,7 @@ SQLite es suficiente para la prueba local. No se introducen ORM, Redis ni worker
 
 ## Publicación
 
-Un programa por negocio: `draft` separado de `published`, contador de revisión y copias inmutables en `program_versions`. v6 separa además las condiciones económicas (`loyalty_terms`), el ciclo actual y los derechos en `earned_rewards`. Un ciclo no vacío conserva sus condiciones por defecto; `carry`/`reset` exigen impacto revisado, fingerprint vigente, operador y motivo. Los premios ganados no cambian al editar el programa. Clase Wallet estable del programa y objetos individuales estables por tarjeta; no se adoptan clases antiguas por nombre del negocio.
+Un programa por negocio: `draft` separado de `published`, contador de revisión y copias inmutables en `program_versions`. v6 separa además las condiciones económicas (`loyalty_terms`), el ciclo actual y los derechos en `earned_rewards`. Un ciclo no vacío conserva sus condiciones por defecto; `carry`/`reset` exigen impacto revisado, fingerprint vigente, operador y motivo. Las promociones automáticas solo usan `finish`. El canje referencia el ciclo exacto del derecho: entregar un premio anterior no altera el ciclo actual. Wallet, web y PNG combinan el diseño vigente con las condiciones del ciclo; las condiciones variables se proyectan en el objeto, no en la clase compartida. Clase Wallet estable del programa y objetos individuales estables por tarjeta; no se adoptan clases antiguas por nombre del negocio.
 
 ## Transacción y sincronización
 

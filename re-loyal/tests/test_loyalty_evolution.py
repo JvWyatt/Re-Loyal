@@ -325,20 +325,24 @@ def test_editor_uses_compact_tabs_swatches_and_essential_card_defaults(platform)
     client = app.test_client()
     login(client)
     html = client.get('/business/program').get_data(as_text=True)
-    assert html.count('role="tabpanel"') == 3
+    assert html.count('role="tabpanel"') == 2
+    assert 'data-wysiwyg' in html and 'data-preview-container' not in html
+    assert 'data-editor-card' in html and 'Detalles de la tarjeta' in html
     assert 'data-editor-panel hidden' not in html  # Sin JS siguen visibles y usables.
     assert 'role="tab"' in html and 'aria-selected="true"' in html
-    assert html.count('data-color=') == 8 and 'Color de fondo personalizado' in html
+    assert html.count('type="color"') == 1 and 'Elegir color de tarjeta' in html
     assert 'data-custom-template' in html and 'data-field-add' in html
     assert 'placeholder="URL' not in html
-    assert 'data-upload="hero"' in html and '1032 × 812' in html
+    assert 'data-upload="hero"' in html and 'Sellos gráficos' in html
     program = store.program(bid)
-    assert list(DEFAULT_VISIBLE) == ['reward', 'status', 'remaining']
+    assert list(DEFAULT_VISIBLE) == []
     assert program['visible_fields'] == list(DEFAULT_VISIBLE)
     for key in DEFAULT_VISIBLE:
         assert f'value="{key}" checked' in html
-    for key in ('description', 'conditions'):
+    for key in ('description', 'conditions', 'reward', 'status', 'remaining'):
         assert f'value="{key}" checked' not in html
+    assert 'data-details-empty' in html and 'data-stamps-toggle' in html
+    assert 'Premios · automático' not in html and 'Titular · ejemplo' not in html
 
 
 def test_customer_profile_email_optional_and_push_optin_gated(platform):

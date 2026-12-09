@@ -26,7 +26,7 @@ No usar estas claves públicas para desplegar. El servidor Flask es para desarro
 ## Recorrido principal
 
 1. **Administrador → Locales:** crear/editar/activar cuentas. **Gestionar local** entra en su entorno sin compartir contraseña ni cambiar el rol del administrador. Cabecera y aviso identifican el local; **Volver a locales** sale del contexto. Los formularios están ligados al local para evitar guardar datos de una pestaña anterior en otro local.
-2. **Programa:** pestañas compactas de diseño, recompensa y tarjeta; nombre, logo por archivo/arrastre, hero e imagen de recompensa opcionales, color con muestras, orden de filas, recompensa y meta. Sin URLs manuales. **Guardar y publicar** aplica el formulario actual. **Guardar borrador** no modifica pases. La vista previa comparte mapper REST; Google controla el renderizado final.
+2. **Programa:** [editor directo sobre la tarjeta](docs/editor-visual.md), sin formulario paralelo. Nombre y logo se editan en la cabecera, la meta en el saldo y los contenidos en la pestaña inferior **Detalles**. Herramientas laterales añaden texto, fecha, cantidad e imágenes; color y orden cambian inmediatamente. **Guardar borrador** no modifica pases; **Guardar y publicar** conserva la revisión de impacto económico. Google controla el renderizado final.
 3. **Información visible:** recompensa, estado y sellos restantes vienen activados por defecto; descripción, condiciones y hasta tres textos propios son opcionales. No se puede modificar el saldo, titular ni QR desde esos textos. Google decide el encuadre/posición final.
 4. **Compartir programa:** URL única, QR descargable y la misma URL para registro URI NDEF de NFC. No es Smart Tap.
 5. **Cliente → `/p/gol-dorado`:** nombre, teléfono, correo opcional y condiciones. Sin casilla adicional de permiso Wallet: tener el pase guardado habilita los mensajes del negocio en ese canal. Tarjeta/QR propios y código privado de recuperación. El duplicado muestra el motivo en el formulario y permite recuperar, sin crear otro registro.
@@ -36,9 +36,9 @@ No usar estas claves públicas para desplegar. El servidor Flask es para desarro
 
 ### Promociones y cambios de condiciones
 
-El botón de promociones permite programar una meta/recompensa temporal (una vez o mensual) y finalizarla. **Guardar y publicar** con tarjetas en curso exige revisar el impacto y elegir una transición explícita: terminar el ciclo con las condiciones originales (por defecto), trasladar el avance al ciclo nuevo o reiniciarlo. La meta no cambia silenciosamente para tarjetas emitidas.
+El botón de promociones permite programar una meta/recompensa temporal (una vez o mensual) y finalizarla. Las promociones automáticas siempre conservan los ciclos con avance bajo sus condiciones originales. **Guardar y publicar** con tarjetas en curso exige revisar el impacto y elegir una transición explícita: terminar el ciclo con las condiciones originales (por defecto), trasladar el avance al ciclo nuevo o reiniciarlo. Las opciones `carry`/`reset` solo se aplican desde esa revisión manual con fingerprint vigente; la meta no cambia silenciosamente para tarjetas emitidas.
 
-Cada cambio económico crea condiciones inmutables (`loyalty_terms`); los ciclos cerrados se archivan y las recompensas ganadas se guardan aparte (`earned_rewards`) para no desaparecer al editar el diseño o reiniciar. Los reinicios individuales y masivos requieren revisión, motivo y quedan auditados; nunca son un efecto secundario de guardar el editor. Las tarjetas sin avance adoptan las condiciones nuevas sin perder nada.
+Cada cambio económico crea condiciones inmutables (`loyalty_terms`); los ciclos cerrados se archivan y las recompensas ganadas se guardan aparte (`earned_rewards`) para no desaparecer al editar el diseño o reiniciar. Wallet, la web y el PNG usan las condiciones del ciclo correspondiente. Cada premio pendiente se puede entregar en **Sellos y canje** por su ciclo exacto, sin marcar ni reiniciar el ciclo actual. Los reinicios individuales y masivos requieren revisión, motivo e idempotencia, y quedan auditados; nunca son un efecto secundario de guardar el editor. Las tarjetas sin avance adoptan las condiciones nuevas sin perder nada.
 
 ### Eliminar un cliente
 
@@ -111,7 +111,13 @@ Es un canal **separado de Google Wallet**: no usa `hasUsers` ni el permiso Walle
 python app.py --init-push   # genera instance/vapid-private.pem con permisos privados; no arranca servicios
 ```
 
-Con `PWA_PUSH_ENABLED=1`, `PUBLIC_BASE_URL` HTTPS, `PWA_VAPID_SUBJECT` y la clave privada configurada en `PWA_VAPID_PRIVATE_KEY_FILE` (por defecto `instance/vapid-private.pem`), el negocio redacta, revisa y confirma un aviso; se encolan entregas persistentes por dispositivo y el worker reintenta sin duplicar. Los avisos vencidos se marcan como caducados sin reenviar ni borrar el historial. Un endpoint no perteneciente a un servicio push público conocido se rechaza. La suscripción local no prueba recepción física. No existe una API nativa de Google Wallet para push arbitrario: los avisos del pase siguen siendo mensajes/actualizaciones de campos.
+Con `PWA_PUSH_ENABLED=1`, `PUBLIC_BASE_URL` HTTPS, `PWA_VAPID_SUBJECT` y la clave privada configurada en `PWA_VAPID_PRIVATE_KEY_FILE` (por defecto `instance/vapid-private.pem`), el negocio redacta, revisa y confirma un aviso; se encolan entregas persistentes por dispositivo y el worker aplica backoff sin crear entregas duplicadas. Agotado el backoff, **Reintentar pendientes** crea un nuevo trabajo para las entregas todavía no aceptadas. Los avisos vencidos se marcan como caducados antes de llamar al proveedor, sin reenviar ni borrar el historial, y el estado del destinatario se actualiza. Un endpoint no perteneciente a un servicio push público conocido se rechaza. La suscripción local no prueba recepción física. No existe una API nativa de Google Wallet para push arbitrario: los avisos del pase siguen siendo mensajes/actualizaciones de campos.
+
+Un timeout o una respuesta perdida puede significar que el proveedor ya aceptó el
+aviso. Esas entregas quedan con resultado incierto y **no se repiten automáticamente**;
+el reintento manual advierte que puede mostrar otro aviso. Los endpoints 404/410 se
+desactivan conservando el historial y sus referencias. Véanse las
+[garantías del editor y correcciones asociadas](docs/editor-visual.md).
 
 ### Apple Wallet
 

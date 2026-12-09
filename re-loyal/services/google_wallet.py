@@ -203,7 +203,7 @@ class GoogleWallet:
             revoked = self.resource_data(self.request(session, 'PATCH', resource, {
                 'state': 'EXPIRED', 'accountName': 'Tarjeta dada de baja',
                 'loyaltyPoints': {'label': 'Sellos', 'balance': {'int': 0}},
-                'secondaryLoyaltyPoints': {'label': 'Premios', 'balance': {'int': 0}},
+                'secondaryLoyaltyPoints': None,
                 'barcode': {'type': 'QR_CODE', 'value': 'revoked-' + card_id},
                 'messages': [], 'heroImage': None, 'imageModulesData': [],
                 'textModulesData': [{'id': 'status', 'header': 'Estado', 'body': 'Tarjeta eliminada del programa'}]}))
@@ -221,8 +221,8 @@ class GoogleWallet:
     def verify_native_balances(actual, card):
         expected = balances(card)
         GoogleWallet.verify_balance(actual, expected['remaining'])
-        if actual.get('secondaryLoyaltyPoints', {}).get('balance', {}).get('int') != expected['rewards']:
-            raise WalletError('Google no confirmó las recompensas disponibles.')
+        if actual.get('secondaryLoyaltyPoints') is not None:
+            raise WalletError('Google conservó un indicador secundario que la vista principal ya no utiliza.')
 
     @staticmethod
     def verify_balance(actual, stamps):

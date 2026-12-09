@@ -56,7 +56,8 @@ def test_custom_stamps_sync_same_object(setup,transport):
     store.movement(bid,cid,'stamp',aid,quantity=7,test=True)
     assert sync.sync(bid,cid)
     assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==0
-    assert transport.resources['loyaltyObject/'+oid]['secondaryLoyaltyPoints']['balance']['int']==1
+    assert transport.resources['loyaltyObject/'+oid]['secondaryLoyaltyPoints'] is None
+    assert store.card(bid,cid)['pending_rewards']==1
     store.movement(bid,cid,'redeem',aid)
     store.next_test_cycle(bid,cid,aid,1)
     assert sync.sync(bid,cid)

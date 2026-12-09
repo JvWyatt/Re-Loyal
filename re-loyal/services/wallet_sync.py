@@ -116,6 +116,10 @@ class WalletSync:
                 return True
             with self.store.repo.transaction() as db:
                 card = self.store._card(db, bid, cid)
+                from services.loyalty_programs import economic
+                object_program = dict(program)
+                object_program.update(economic(self.store.loyalty().terms(db, card)))
+                object_program['goal'] = card['goal']
                 oid = card['object_id'] or f'{self.config.issuer}.card-{cid}'
                 if not oid.startswith(self.config.issuer + '.'):
                     raise WalletError('El emisor cambió. No se reemplazó el objeto.')
@@ -129,16 +133,16 @@ class WalletSync:
             # Sellos gráficos: arte público e inmutable por condiciones y saldo, sin PII.
             api_base = self.config.public_base if self.config.public_base.startswith('https://') else ''
             terms_id = card.get('terms_id')
-            if api_base and terms_id:
+            if api_base and terms_id and program.get('stamps_enabled', True):
                 balance = min(card['stamps'], card['goal'])
                 hero = f'{api_base}/art/terms/{terms_id}/{balance}.png'
-            elif api_base:
+            elif api_base and program.get('stamps_enabled', True):
                 balance = min(card['stamps'], program['goal'])
                 hero = f'{api_base}/art/{bid}/{revision}/{balance}.png'
             else:
                 hero = ''
             public_url = (self.config.public_base + '/p/' + business['slug'] if self.config.public_base else '')
-            saved = self.wallet.sync_card(class_id, oid, card, program, hero, public_url)
+            saved = self.wallet.sync_card(class_id, oid, card, object_program, hero, public_url)
             with self.store.repo.transaction() as db:
                 db.execute('''UPDATE cards SET wallet_version=?,wallet_state=CASE WHEN version=?
                     AND (SELECT revision FROM programs WHERE business_id=?)=? THEN 'ready'

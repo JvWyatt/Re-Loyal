@@ -100,7 +100,7 @@ def test_create_stamp_patch_and_has_users(setup, transport):
     after = store.card(bid,cid)
     assert after['object_id']==oid and after['has_users'] and after['wallet_state']=='ready'
     assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']=={'int':6}
-    assert transport.resources['loyaltyObject/'+oid]['secondaryLoyaltyPoints']['balance']=={'int':0}
+    assert transport.resources['loyaltyObject/'+oid]['secondaryLoyaltyPoints'] is None
     assert sum(method=='POST' and resource=='loyaltyObject' for method,resource,_ in transport.calls)==1
     assert sum(method=='PATCH' and resource.startswith('loyaltyObject/') for method,resource,_ in transport.calls)==1
     assert after['wallet_version']==after['version']

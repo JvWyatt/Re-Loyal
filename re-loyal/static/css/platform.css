@@ -322,7 +322,7 @@ input[type=checkbox] { width:18px; height:18px; }
 .holder_first .wallet-holder { order:-1; }
 .wallet-front .card-code { margin:26px auto 2px; }
 .wallet-front .card-code img { width:176px; height:176px; border-radius:12px; padding:4px; }
-.wallet-hero { display:block; width:calc(100% + 40px); max-width:none; margin:20px -20px -20px; aspect-ratio:1032/336; object-fit:cover; }
+.wallet-hero { display:block; width:calc(100% + 40px); max-width:none; margin:20px -20px -20px; aspect-ratio:1032/812; object-fit:cover; }
 .wallet-details { background:white; border:1px solid var(--line); border-radius:18px; margin:18px 0; padding:18px 20px; }
 .wallet-details summary { font-size:13px; }
 .wallet-details p { font-size:12px; margin:6px 0 18px; white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -377,6 +377,166 @@ footer { display:flex; flex-wrap:wrap; gap:12px; line-height:1.8; font-size:10px
   .preview-sticky { position:sticky; top:118px; align-self:start; }
   .editor-grid > .panel { padding:30px; }
 }
+/* Editor fiel a las regiones de Wallet, no posicionamiento libre. */
+.wallet-editor-layout { display:grid; grid-template-columns:minmax(0,1fr) 230px; gap:32px; align-items:start; }
+.wallet-editor-layout .editor-workspace { padding:28px; }
+.wallet-editor-layout .editor-tools { position:sticky; top:110px; }
+.wallet-phone { max-width:430px; margin:auto; padding:24px 18px; border-radius:30px; background:#e9ecea; }
+.wallet-phone .wallet-front { border-radius:26px; padding:26px 22px; text-align:center; }
+.wallet-logo { display:flex; justify-content:center; }
+.wallet-logo button { position:relative; padding:0; border:0; background:none; min-height:84px; }
+.wallet-logo img { width:82px; height:82px; border-radius:50%; object-fit:contain; background:#fff; }
+.edit-hint { position:absolute; right:-4px; bottom:0; display:grid; place-items:center; width:24px; height:24px; border-radius:50%; background:#fff; color:#183e37; opacity:0; }
+.wallet-logo:hover .edit-hint,.wallet-logo:focus-within .edit-hint { opacity:1; }
+.wallet-title { margin:18px 0 22px; }
+.wallet-title input { text-align:center; }
+.wallet-title input[name=business] { font-size:15px; font-weight:500; }
+.wallet-title input[name=name] { font-size:30px; font-weight:650; line-height:1.18; }
+.wallet-phone .card-code { margin:0 auto; }
+.wallet-phone .card-code img { width:210px; height:210px; }
+.barcode-caption { font-size:11px; margin:12px 0 24px; }
+.wallet-remaining { display:flex; justify-content:center; align-items:center; gap:8px; margin:0 auto 18px; }
+.wallet-remaining span { font-size:13px; }
+.wallet-remaining .direct-field { width:64px; }
+.wallet-remaining input { font-size:28px; text-align:center; padding:0; min-height:44px; appearance:textfield; }
+.wallet-remaining input::-webkit-inner-spin-button { appearance:none; }
+.stamp-preview { margin:22px -22px -26px; }
+.stamp-preview img { display:block; width:100%; aspect-ratio:1032/812; object-fit:cover; }
+.editor-canvas .direct-field input,.editor-canvas .direct-field textarea,.wallet-detail-card .direct-field input,.wallet-detail-card .direct-field textarea { border-color:transparent; }
+.editor-canvas .direct-field input:hover,.editor-canvas .direct-field textarea:hover,.wallet-detail-card .direct-field input:hover,.wallet-detail-card .direct-field textarea:hover { border-style:dashed; border-color:#ffffff70; }
+.wallet-detail-card { position:relative; padding:20px; border-radius:14px; background:var(--card-bg); color:var(--card-ink); margin-bottom:12px; }
+.wallet-detail-card .direct-field input,.wallet-detail-card .direct-field textarea { color:inherit; }
+.detail-heading-field input,.detail-card-heading { font-size:16px; font-weight:650; }
+.detail-card-heading { display:block; margin-bottom:6px; }
+.detail-content-field textarea { min-height:52px; resize:vertical; font-size:14px; }
+.detail-card-tools { position:absolute; top:8px; right:8px; display:flex; opacity:0; }
+.wallet-detail-card:hover .detail-card-tools,.wallet-detail-card:focus-within .detail-card-tools { opacity:1; }
+.detail-card-tools .quiet { color:inherit; min-width:40px; min-height:40px; margin:0; padding:4px; }
+.wallet-detail-card .direct-field input:hover,.wallet-detail-card .direct-field textarea:hover { border-color:currentColor; }
+.wallet-details-view { max-width:460px; margin:auto; }
+.details-preview-heading { margin-bottom:22px; }
+.details-preview-heading span { font-size:20px; font-weight:650; }
+.details-preview-heading p { font-size:13px; color:var(--muted); }
+.details-add-menu { text-align:center; }
+.detail-add { width:48px; height:48px; padding:0; border:1px solid var(--line); border-radius:50%; background:#fff; color:var(--green); font-size:28px; }
+.details-add-options { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:12px; }
+.details-add-options button { min-height:42px; padding:8px 12px; border:1px solid var(--line); border-radius:999px; background:#fff; }
+.details-empty { text-align:center; }
+.preview-simulator { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px 14px; margin-top:20px; font-size:12px; }
+.preview-simulator .hint { flex-basis:100%; text-align:center; }
+.stepper { display:flex; align-items:center; gap:8px; }
+.stepper button { width:44px; min-height:44px; padding:0; border-radius:50%; }
+.stepper output { min-width:54px; text-align:center; font-weight:650; }
+.color-setting { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.setting-label { font-size:13px; font-weight:550; }
+.single-color { position:relative; display:block; width:48px; height:48px; }
+.single-color input { width:48px; height:48px; min-height:48px; padding:0; border:0; border-radius:50%; overflow:hidden; cursor:pointer; }
+.single-color span { position:absolute; right:-3px; bottom:-3px; pointer-events:none; padding:3px 5px; border-radius:50%; background:#fff; font-size:10px; }
+.switch-row { display:flex; align-items:center; gap:12px; margin:24px 0; cursor:pointer; }
+.switch-row > span:first-child { flex:1; font-size:13px; }
+.switch-row small { display:block; color:var(--muted); font-size:10px; margin-top:5px; }
+.switch-row input { position:absolute; opacity:0; }
+.switch { position:relative; width:44px; height:26px; border-radius:20px; background:#bdc5bd; }
+.switch::after { content:''; position:absolute; width:20px; height:20px; left:3px; top:3px; border-radius:50%; background:#fff; transition:transform .15s; }
+.switch-row input:checked + .switch { background:var(--green); }
+.switch-row input:checked + .switch::after { transform:translateX(18px); }
+.switch-row input:focus-visible + .switch { outline:3px solid #8ba66f; outline-offset:3px; }
+.quiet-action { text-align:left; font-size:11px; padding:6px 0; }
+@media(max-width:900px) { .wallet-editor-layout { grid-template-columns:1fr; } .wallet-editor-layout .editor-tools { position:static; display:block; } .color-setting,.switch-row { max-width:420px; } }
+@media(max-width:420px) { .wallet-editor-layout .editor-workspace { padding:12px 4px; } .wallet-phone { padding:12px 4px; } .wallet-title input[name=name] { font-size:26px; } .stamp-preview { margin-bottom:-26px; } }
 @media(prefers-reduced-motion:no-preference) {
   .button,button,.app-navigation a { transition:background .15s,box-shadow .15s,transform .15s; }
+}
+
+/* Sistema compartido: formularios compactos y selección escaneable. */
+.detail-grid,.review-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:20px; }
+.field-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.recipient-list { display:grid; gap:8px; max-height:300px; overflow:auto; padding:8px; border:1px solid var(--line); border-radius:16px; background:#fafbf8; }
+.recipient-list .check { padding:10px 12px; border-radius:10px; }
+.recipient-list .check:has(input:checked) { background:#e8f0e2; }
+.selection-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px; border:1px solid var(--line); border-radius:14px; background:#fafbf8; }
+.filter-actions,.form-actions { display:flex; align-items:center; gap:10px; }
+.customer-table tr.is-ineligible .wallet-cell { opacity:.65; }
+.inline-confirm summary { color:var(--green); }
+.inline-confirm form { margin-top:10px; }
+.editor-savebar { position:sticky; z-index:10; bottom:18px; padding:16px 18px; border:1px solid var(--line); border-radius:18px; background:#fffffff2; box-shadow:0 12px 30px -18px #183e3740; backdrop-filter:blur(12px); }
+@media(max-width:650px) { .field-pair { grid-template-columns:1fr; } .filter-actions,.form-actions { flex-wrap:wrap; } .filter-actions > *,.form-actions > button { flex:1; } .editor-savebar { bottom:84px; } }
+
+/* La tarjeta es el editor: sin un formulario paralelo ni lienzo de posición libre. */
+.wysiwyg-editor { max-width:1100px; margin:auto; }
+.wysiwyg-layout { display:grid; grid-template-columns:210px minmax(0,1fr); gap:36px; align-items:start; }
+.editor-tools { padding:20px; background:#fff; border:1px solid var(--line); border-radius:20px; }
+.editor-tools section + section { border-top:1px solid var(--line); padding-top:18px; margin-top:18px; }
+.editor-tools h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 10px; }
+.editor-tool { display:flex; align-items:center; gap:8px; width:100%; min-height:44px; text-align:left; padding:10px 5px; font-size:13px; font-weight:550; color:var(--green); background:transparent; border:0; border-radius:8px; }
+.editor-tool:hover { background:#edf3e7; filter:none; }
+.editor-tool > span:first-child { font-size:20px; line-height:1; }
+.editor-tools .hint,.editor-tools .warning { font-size:11px; margin:12px 0 0; }
+.editor-color { margin-top:14px; font-size:12px; }
+.editor-color .color-row { gap:7px; margin-top:8px; }
+.editor-color .swatch { width:30px; height:30px; min-height:30px; border-radius:50%; }
+.editor-color .custom-color input { width:30px; height:30px; min-height:30px; border-radius:50%; }
+.editor-workspace { min-width:0; padding:24px; border-radius:28px; background:#edf1e9; }
+.editor-canvas-wrap,.wallet-details-editor { max-width:420px; margin:0 auto; }
+.wysiwyg-editor .editor-state { display:none; }
+.wysiwyg-editor .direct-field { display:block; margin:0; min-width:0; }
+.wysiwyg-editor .direct-field input,.wysiwyg-editor .direct-field textarea { display:block; width:100%; min-width:0; max-width:100%; margin:0; padding:8px 6px; border:1px dashed transparent; border-radius:7px; background:transparent; box-shadow:none; color:inherit; font:inherit; line-height:1.4; }
+.wysiwyg-editor .direct-field input:focus,.wysiwyg-editor .direct-field textarea:focus { outline:2px solid #80a768; outline-offset:2px; background:#ffffff12; }
+.wysiwyg-editor .direct-field input:hover,.wysiwyg-editor .direct-field textarea:hover { border-style:solid; }
+.editor-canvas .direct-field input,.editor-canvas .direct-field textarea { border-color:transparent; }
+.editor-canvas .direct-field input::placeholder { color:inherit; opacity:.6; }
+.editor-brand-fields { flex:1; min-width:0; }
+.editor-brand-fields input[name=business] { font-size:17px; font-weight:650; }
+.editor-brand-fields input[name=name] { font-size:12px; }
+.editor-canvas input[name=goal] { font-size:37px; line-height:1.1; font-weight:550; padding:0 5px; height:52px; }
+.editor-canvas .wallet-brand { gap:10px; }
+.logo-edit-button { display:block; position:relative; padding:0; border:0; background:transparent; width:56px; min-height:56px; color:inherit; }
+.logo-edit-button img { width:56px; height:56px; }
+.logo-edit-button span { position:absolute; bottom:-10px; left:0; font-size:9px; background:#fff; color:var(--green); border-radius:6px; padding:3px 6px; }
+.editor-canvas { overflow:hidden; }
+.inline-image-editor { position:relative; }
+.editor-canvas .inline-image-editor { margin:20px -20px -20px; }
+.editor-canvas .wallet-hero { margin:0; width:100%; aspect-ratio:1032/812; }
+.image-remove { position:absolute; top:8px; right:8px; width:40px; min-height:40px; padding:4px; background:#fff; color:var(--green); border:1px solid var(--line); border-radius:50%; }
+.wallet-details-editor { padding:22px; background:#fff; border:1px solid var(--line); border-radius:24px; }
+.details-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:22px; }
+.details-heading span { font-size:11px; color:var(--muted); }
+.details-heading h2 { font-size:18px; margin:5px 0; }
+.details-heading small { font-size:10px; color:var(--muted); }
+.detail-edit-module { padding:15px 0; border-top:1px solid var(--line); }
+.detail-edit-heading { display:flex; align-items:center; gap:7px; margin-bottom:8px; min-width:0; }
+.detail-edit-heading > strong { font-size:12px; flex:1; }
+.detail-edit-heading > .direct-field { flex:1; }
+.detail-edit-module .field-type { font-size:10px; color:var(--muted); white-space:nowrap; }
+.detail-edit-module p { font-size:14px; margin:5px 0; }
+.detail-edit-module textarea { resize:vertical; min-height:80px; font-size:14px!important; }
+.detail-edit-module .quiet { min-width:40px; min-height:40px; padding:4px 8px; margin:0; }
+.wysiwyg-editor .custom-field { display:block; }
+.wysiwyg-editor .custom-field button { margin:0; }
+.wysiwyg-editor .custom-fields { margin:0; }
+.editor-bottom-tabs { justify-content:center; margin:22px 0 0; }
+.editor-savebar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-top:24px; padding:18px 0; border-top:1px solid var(--line); }
+.editor-savebar p { margin:0; }
+.editor-workspace > section > .hint { font-size:11px; margin:18px auto 0; max-width:420px; }
+.detail-reward-image { margin-top:14px; }
+[hidden] { display:none!important; }
+@media(max-width:900px) {
+  .wysiwyg-layout { grid-template-columns:1fr; gap:20px; }
+  .editor-tools { display:flex; flex-wrap:wrap; gap:12px 24px; padding:16px; }
+  .editor-tools section { flex:1 1 180px; min-width:0; }
+  .editor-tools section + section { margin:0; padding:0; border:0; }
+  .editor-tools .editor-tool { display:inline-flex; width:auto; margin-right:6px; padding-inline:6px; }
+  .editor-color { margin-top:8px; }
+  .editor-workspace { padding:20px; }
+}
+@media(max-width:420px) {
+  .editor-workspace { padding:12px 8px; border-radius:20px; }
+  .editor-canvas .wallet-brand { gap:8px; }
+  .editor-canvas .wallet-front { padding-inline:16px; }
+  .editor-canvas .inline-image-editor { margin-inline:-16px; }
+  .wallet-details-editor { padding:16px; }
+  .detail-edit-heading { flex-wrap:wrap; }
+  .detail-edit-heading > .direct-field { flex-basis:100%; }
+  .editor-savebar .actions { width:100%; }
+  .editor-savebar button { flex:1; font-size:12px; padding-inline:10px; }
 }
