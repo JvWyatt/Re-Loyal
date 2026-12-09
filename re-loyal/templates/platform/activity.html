@@ -1,0 +1,8 @@
+{% extends 'platform/base.html' %}{% block content %}
+{% from 'platform/components.html' import icon %}
+<div class="heading"><div><h1>Actividad</h1><p class="muted">{{ 'Últimos movimientos de todos los locales.' if scope=='admin' else 'Sellos y entregas recientes de tu local.' }}</p></div></div>
+<section class="panel">
+  {% for item in items %}<div class="list-row activity-row"><span class="activity-icon {{ item.kind }}">{{ icon('scan' if item.kind=='stamp' else 'gift') }}</span><span class="activity-main"><strong>{{ item.customer }}</strong><small>{{ (item.quantity|string ~ (' sello' if item.quantity==1 else ' sellos')) if item.kind=='stamp' else 'Recompensa entregada' }} · {{ item.actor }}{% if scope=='admin' %} · {{ item.business }}{% endif %}{% if item.test %} · <span class="badge">Prueba</span>{% endif %}</small></span><time datetime="{{ item.created_at }}">{{ item.created_at[:16]|replace('T',' ') }} UTC</time></div>
+  {% else %}<div class="empty-state">{{ icon('activity') }}<h3>Todavía no hay actividad</h3><p>Los sellos y las entregas aparecerán aquí.</p></div>{% endfor %}
+</section>
+{% endblock %}

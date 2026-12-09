@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from repositories.schema import SCHEMA, CAMPAIGNS
 
-CURRENT_VERSION = 6
+CURRENT_VERSION = 7
 
 JOBS = '''
 CREATE TABLE wallet_jobs (
@@ -130,6 +130,11 @@ def _upgrade(db, target):
         statements(db,script)
         db.execute('INSERT INTO wallet_jobs SELECT * FROM wallet_jobs_old')
         db.execute('DROP TABLE wallet_jobs_old')
+    elif target == 7:
+        # Empleados: columnas aditivas. No se reconstruye `users`, así que ninguna cuenta,
+        # ID ni referencia (movimientos, auditoría) cambia; todas las cuentas actuales son propietarias.
+        db.execute("ALTER TABLE users ADD COLUMN access TEXT NOT NULL DEFAULT 'owner' CHECK(access IN ('owner','staff'))")
+        db.execute('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
 
 
 def migrate(path, *, failpoint=None):

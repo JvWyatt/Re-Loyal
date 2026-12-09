@@ -84,6 +84,16 @@ def create_customer_blueprint(store, sync):
                                stamp_preview=lambda balance, logo=None: url_for('customer.stamp_art', slug=slug, balance=balance),
                                recovery=session.get('recovery:' + b['id']))
 
+    @bp.get('/rewards')
+    def rewards(slug):
+        b, p = context(slug)
+        if discard_stale_access(b['id']):
+            return redirect(url_for('customer.enroll', slug=slug))
+        c = current_card(b)
+        p = store.card_program(b['id'], c['id'], c)
+        return render_template('platform/rewards.html', business=b, program=p, card=c, slug=slug,
+                               rewards=store.earned_rewards(b['id'], c['id']))
+
     @bp.post('/wallet')
     def wallet(slug):
         b, _ = context(slug)

@@ -41,7 +41,7 @@ revelación de la región de cualquier campo inválido.
 
 ## Validación local
 
-- **306 pruebas correctas y 1 integración real excluida**, además de comprobación
+- **325 pruebas correctas y 1 integración real excluida**, además de comprobación
   de dependencias, compilación Python y sintaxis JavaScript.
 - Pruebas de servidor para tipos, persistencia, conservación de detalles ocultos y
   compatibilidad de campos antiguos.

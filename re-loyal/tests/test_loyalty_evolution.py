@@ -57,7 +57,7 @@ def test_v6_migration_snapshots_terms_rewards_and_keeps_jobs(tmp_path):
     path = tmp_path / 'v5.sqlite3'
     v5_database(path, program)
     backups = migrate(path)
-    assert len(backups) == 1
+    assert len(backups) == 2
     with sqlite3.connect(path) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == CURRENT_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []

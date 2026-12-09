@@ -16,6 +16,7 @@ from services.wallet_sync import WalletSync
 from services.wallet_design import preview as wallet_preview
 from services.card_service import qr_data
 from services.push import readiness as push_readiness
+from web.navigation import build as build_navigation
 from web.security import FormSecurityError, bound_csrf, csrf_token, require_csrf
 
 
@@ -67,10 +68,14 @@ def register_platform(app, config, db_path, asset_dir):
                                  (g.business_id,)).fetchone()
             managed['logo'] = json.loads(row['published'] or row['draft'])['logo']
         raw_csrf = csrf_token()
+        slug = g.get('customer_slug')
+        management = bool(g.user) and not request.path.startswith('/p/')
+        navigation = build_navigation(g.user if management else None, bool(managed), request.path) if management else (
+            build_navigation(None, False, request.path, slug, True) if slug else None)
         admin_managing = bool(g.user and g.user['role'] == 'admin' and managed)
         return {'mode': config.mode, 'csrf': bound_csrf(raw_csrf, managed['id']) if admin_managing else raw_csrf,
                 'csrf_raw': raw_csrf, 'user': g.user,
-                'managed_business': managed, 'test_tools': config.test_tools,
+                'managed_business': managed, 'navigation': navigation, 'test_tools': config.test_tools,
                 'contrast': contrast_color,
                 'public_art': bool(config.asset_base or config.public_base.startswith('https://')),
                 'push_status': push_readiness(config),
@@ -106,6 +111,12 @@ def register_platform(app, config, db_path, asset_dir):
     def storage_error(error):
         app.logger.error('Storage failure (%s)', type(error).__name__)
         return render_template('platform/error.html', message='No se pudo guardar la operación. Reintenta.'), 503
+
+    @app.errorhandler(403)
+    def forbidden(error):
+        if 'user' not in g:  # rechazado antes de identificar la sesión (p. ej. guardia de red local)
+            return error
+        return render_template('platform/error.html', message='No tienes permiso para abrir esta sección.'), 403
 
     @app.errorhandler(413)
     def too_large(error):

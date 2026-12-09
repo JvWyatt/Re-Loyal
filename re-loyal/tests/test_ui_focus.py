@@ -32,8 +32,10 @@ def test_navigation_has_named_icons_and_one_place_for_sharing(platform):
     html=client.get('/business/').get_data(as_text=True)
     nav=html.split('<nav class="app-navigation"',1)[1].split('</nav>',1)[0]
     links=[attrs for tag,attrs in Elements('<nav'+nav+'</nav>').nodes if tag=='a']
-    assert [a['aria-label'] for a in links]==['Inicio','Clientes','Sellos','Programa','Compartir']
-    assert all(a['title']==a['aria-label'] for a in links)
+    primary=[a for a in links if 'aria-label' in a]
+    assert [a['aria-label'] for a in primary]==['Inicio','Programas','Escanear','Clientes']
+    assert all(a['title']==a['aria-label'] for a in primary)
+    assert [a['title'] for a in links[4:]]==['Actividad','Promociones','Mensajes','Avisos de la app','Compartir','Equipo','Conexión']
     assert sum(a['href']=='/business/qr' for a in links)==1
     assert 'nav-footnote' not in html
 

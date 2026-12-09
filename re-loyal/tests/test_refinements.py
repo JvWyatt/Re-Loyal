@@ -94,7 +94,7 @@ def test_menu_closed_and_names_consistent(platform):
     html=business.get('/business/').get_data(as_text=True)
     assert 'RE-LOYAL' in html and 'RE<span>—</span>LOYAL' not in html
     assert 'aria-expanded="false"' in html and 'aria-controls="navigation-menu"' in html
-    assert '<dialog class="menu-drawer" id="navigation-menu"' in html
+    assert '<dialog class="menu-drawer sheet-on-mobile" id="navigation-menu"' in html
     assert 'managed_business' not in html and store.program(bid)['logo'] in html
     assert 'Prueba' not in html or 'Pruebas locales' in html
     assert b'Probar el ciclo' not in business.get('/business/scan').data

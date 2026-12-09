@@ -2,39 +2,57 @@
 {% from 'platform/components.html' import icon %}
 <html lang="es">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="csrf-token" content="{{ csrf }}">
   <meta name="business-context" content="{{ managed_business.id if managed_business else '' }}">
+  <meta name="color-scheme" content="light dark">
   <title>{% block title %}RE-LOYAL · Fidelización{% endblock %}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static',filename='images/RL.png') }}">
   <meta name="theme-color" content="#153f35">
-  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/manifest.webmanifest{% if request.path.startswith('/p/') and card and slug %}?start=/p/{{ slug }}/card{% endif %}">
   <link rel="apple-touch-icon" href="/app-icon/192.png">
+  <script src="{{ url_for('static',filename='js/theme.js',v=build) }}"></script>
   <link rel="stylesheet" href="{{ url_for('static',filename='css/platform.css',v=build) }}">
   <script defer src="{{ url_for('static',filename='js/platform.js',v=build) }}"></script>
 </head>
 {% set management = user and not request.path.startswith('/p/') %}
-<body class="{{ 'workspace' if management else 'public-space' }}" data-environment="{{ app_environment }}" data-build="{{ build }}">
+<body class="{{ 'workspace' if management else 'public-space' }}{{ ' has-bottom-nav' if (management and navigation) or (navigation and card and slug) else '' }}" data-environment="{{ app_environment }}" data-build="{{ build }}">
   <a class="skip-link" href="#main">Saltar al contenido</a>
   <header class="app-header">
     <div class="header-brand">
       <a class="brand" href="/"><img class="platform-logo" src="{{ url_for('static',filename='images/RL.png') }}" alt="" width="44" height="44"><span>RE-LOYAL</span></a>
     </div>
-    {% if management %}<button type="button" class="account-toggle {{ 'business-avatar' if managed_business else 'secondary' }}" data-menu-open aria-controls="navigation-menu" aria-expanded="false" aria-label="{{ 'Perfil de ' ~ managed_business.name if managed_business else 'Perfil de administrador' }}" title="Perfil">{% if managed_business %}<img src="{{ managed_business.logo }}" alt="" width="44" height="44">{% else %}{{ icon('account') }}{% endif %}</button>{% endif %}
+    {% if management %}
+    {% if managed_business %}<div class="header-business"><span>{{ managed_business.name }}</span></div>{% endif %}
+    <button type="button" class="account-toggle {{ 'business-avatar' if managed_business else 'secondary' }}" data-menu-open aria-controls="navigation-menu" aria-expanded="false" aria-label="{{ 'Perfil de ' ~ managed_business.name if managed_business else 'Perfil de administrador' }}" title="Perfil">{% if managed_business %}<img src="{{ managed_business.logo }}" alt="" width="44" height="44">{% else %}{{ icon('account') }}{% endif %}</button>
+    {% endif %}
   </header>
-  {% if management %}
-  <nav class="app-navigation" aria-label="Navegación principal">
-    {% set destinations=[('/admin/','Locales','people')] if user.role=='admin' and not admin_managing else [('/business/','Inicio','home'),('/business/customers','Clientes','people'),('/business/scan','Sellos','scan'),('/business/program','Programa','card'),('/business/qr','Compartir','share')] %}
-    {% for path,label,symbol in destinations %}<a href="{{ path }}" class="{{ 'scan-destination' if symbol=='scan' }}" aria-label="{{ label }}" title="{{ label }}" {% if request.path==path or (path!='/business/' and request.path.startswith(path+'/')) or (path=='/business/customers' and request.path=='/business/messages') %}aria-current="page"{% endif %}>{{ icon(symbol) }}<span class="nav-label">{{ label }}</span></a>{% endfor %}
+  {% if management and navigation %}
+  <nav class="app-navigation" aria-label="Navegación principal" data-kind="{{ navigation.kind }}">
+    <button type="button" class="nav-collapse" data-nav-collapse aria-label="Contraer o expandir el menú" aria-pressed="false" title="Contraer menú">{{ icon('panel') }}<span class="nav-label">Contraer</span></button>
+    {% for item in navigation.primary %}<a href="{{ item.href }}" class="{{ 'scan-destination' if item.key=='scan' }}" aria-label="{{ item.label }}" title="{{ item.label }}" {% if item.current %}aria-current="page"{% endif %}>{{ icon(item.icon) }}<span class="nav-label">{{ item.label }}</span></a>{% endfor %}
+    {% if navigation.more %}
+    <button type="button" class="nav-more" data-sheet-open="more-sheet" aria-haspopup="dialog" aria-label="Más opciones" {% if navigation.more_current %}aria-current="page"{% endif %}>{{ icon('more') }}<span class="nav-label">Más</span></button>
+    <div class="nav-extra" role="group" aria-label="Más opciones">{% for item in navigation.more %}<a href="{{ item.href }}" title="{{ item.label }}" {% if item.current %}aria-current="page"{% endif %}>{{ icon(item.icon) }}<span class="nav-label">{{ item.label }}</span></a>{% endfor %}</div>
+    {% endif %}
   </nav>
-  <dialog class="menu-drawer" id="navigation-menu" aria-labelledby="menu-title">
+  <dialog class="menu-drawer sheet-on-mobile" id="navigation-menu" aria-labelledby="menu-title">
+    <div class="sheet-grip" aria-hidden="true"></div>
     <div class="heading"><h2 id="menu-title">Perfil</h2><button type="button" class="quiet icon-action" data-menu-close aria-label="Cerrar perfil" title="Cerrar">{{ icon('close') }}</button></div>
     {% if managed_business %}<div class="business-identity"><img src="{{ managed_business.logo }}" alt="" width="44" height="44"><strong>{{ managed_business.name }}</strong></div>{% endif %}
-    <p class="hint">{{ user.email }}</p>
-    {% if managed_business %}<a class="list-row" href="/business/settings">{{ icon('settings') }} Conexión e instalación {{ icon('arrow') }}</a>{% endif %}
+    <p class="hint">{{ user.email }}{% if navigation.kind=='staff' %} · Empleado{% endif %}</p>
+    {% if managed_business and navigation.kind=='owner' %}<a class="list-row" href="/business/settings">{{ icon('settings') }} Conexión e instalación {{ icon('arrow') }}</a>{% endif %}
+    <label class="theme-choice">Tema<select data-theme-select><option value="auto">Automático</option><option value="light">Claro</option><option value="dark">Oscuro</option></select></label>
     <div class="menu-account"><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf_raw }}"><button class="quiet">Cerrar sesión</button></form></div>
   </dialog>
+  {% if navigation.more %}
+  <dialog class="sheet" id="more-sheet" aria-labelledby="more-title">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <div class="heading"><h2 id="more-title">Más</h2><button type="button" class="quiet icon-action" data-sheet-close aria-label="Cerrar" title="Cerrar">{{ icon('close') }}</button></div>
+    <div class="sheet-grid">{% for item in navigation.more %}<a class="sheet-link" href="{{ item.href }}" {% if item.current %}aria-current="page"{% endif %}>{{ icon(item.icon) }}<span>{{ item.label }}</span></a>{% endfor %}</div>
+  </dialog>
+  {% endif %}
   {% endif %}
   <main id="main">
     <div class="network-banner warning" data-network-status role="status" hidden>Sin conexión. Puedes consultar esta pantalla, pero necesitas internet para registrar operaciones. No se guardan operaciones offline.</div>
@@ -44,6 +62,6 @@
     {% block content %}{% endblock %}
     <footer>Versión {{ build }}</footer>
   </main>
-  {% if not management and card and slug %}<nav class="customer-navigation" aria-label="Tu tarjeta"><a href="{{ url_for('customer.card',slug=slug) }}">{{ icon('card') }}Mi tarjeta</a><a href="{{ url_for('customer.profile',slug=slug) }}">{{ icon('account') }}Mis datos</a><button type="button" class="quiet" data-install hidden>Instalar</button></nav>{% endif %}
+  {% if not management and card and slug and navigation %}<nav class="customer-navigation" aria-label="Tu tarjeta">{% for item in navigation.primary %}<a href="{{ item.href }}" {% if item.current %}aria-current="page"{% endif %}>{{ icon(item.icon) }}<span class="nav-label">{{ item.label }}</span></a>{% endfor %}<button type="button" class="quiet" data-install hidden>{{ icon('download') }}<span class="nav-label">Instalar</span></button></nav>{% endif %}
 </body>
 </html>

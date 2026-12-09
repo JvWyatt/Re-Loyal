@@ -167,7 +167,7 @@ def test_v4_to_v5_keeps_old_campaign_semantics_and_data(tmp_path):
         db.execute("INSERT INTO wallet_campaigns VALUES('campaign','b','u','Título','Contenido','old',NULL)")
         before=db.execute('SELECT id,name,phone,stamps,goal,object_id,cycle FROM cards').fetchall()
     backups=migrate(path)
-    assert [b.name.split('.pre-')[1].split('.sqlite3')[0] for b in backups]==['v5','v6']
+    assert [b.name.split('.pre-')[1].split('.sqlite3')[0] for b in backups]==['v5','v6','v7']
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT id,name,phone,stamps,goal,object_id,cycle FROM cards').fetchall()==before
         assert db.execute('SELECT message_type FROM wallet_campaigns').fetchone()[0]=='TEXT_AND_NOTIFY'

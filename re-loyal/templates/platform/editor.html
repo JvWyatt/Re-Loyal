@@ -19,10 +19,17 @@
   {% endif %}
 </article>
 {% endmacro %}
-<div class="heading"><div><h1>Diseña tu tarjeta</h1><p class="hint">Toca un elemento para editarlo. Publica solo cuando esté como quieres.</p></div><a class="button secondary" href="{{ url_for('business.promotions') }}">Promociones</a></div>
+<div class="heading"><div><h1>Diseña tu tarjeta</h1><p class="hint">Toca un elemento para editarlo. Publica solo cuando esté como quieres.</p></div><a class="button secondary desktop-link" href="{{ url_for('business.promotions') }}">Promociones</a></div>
 {% if publication.wallet_error %}<p class="warning">Los cambios están guardados, pero Google Wallet necesita atención: {{ publication.wallet_error }}</p>{% endif %}
 {% if publication.has_draft_changes %}<p class="notice">Hay cambios en el borrador que todavía no están publicados.</p>{% endif %}
-<form method="post" id="program-editor" class="wysiwyg-editor" data-wysiwyg>
+<form method="post" id="program-editor" class="wysiwyg-editor" data-wysiwyg data-preview-mode="google">
+  <div class="editor-topbar">
+    <div class="mode-switch" role="group" aria-label="Vista previa">
+      <button type="button" aria-pressed="true" data-preview-mode-button="google" aria-label="Vista Google Wallet">Google</button>
+      <button type="button" aria-pressed="false" data-preview-mode-button="web" aria-label="Vista tarjeta web">Web</button>
+    </div>
+    <button type="button" class="secondary customize-button" data-sheet-open="tools-sheet" aria-haspopup="dialog">Personalizar</button>
+  </div>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="logo" value="{{ program.logo }}"><input type="hidden" name="hero" value="{{ program.get('hero','') }}"><input type="hidden" name="reward_image" value="{{ program.get('reward_image','') }}">
   <input type="hidden" name="empty" value="{{ program.get('empty','') }}"><input type="hidden" name="stamp" value="{{ program.get('stamp','') }}"><input type="hidden" name="final" value="{{ program.get('final','') }}"><input type="hidden" name="front_layout" value="balance_first">
@@ -38,10 +45,11 @@
           <div class="card-code"><img class="qr" src="{{ preview_qr }}" alt="QR de muestra, no válido para operaciones" width="210" height="210"></div>
           <p class="barcode-caption">Tarjeta de fidelización</p>
           <div class="wallet-remaining"><span>Restantes</span><label class="direct-field"><span class="sr-only">Sellos necesarios</span><input name="goal" type="number" min="1" max="30" value="{{ program.goal }}" required inputmode="numeric" aria-label="Sellos necesarios"></label></div>
-          <div class="stamp-preview" data-stamp-preview {{ 'hidden' if not program.get('stamps_enabled',True) }}><img data-stamp-image src="{{ stamp_preview(program,0) }}" alt="Cartilla gráfica con el logotipo del negocio"></div>
+          <div class="stamp-preview" data-sheet-open="tools-sheet" data-stamp-preview {{ 'hidden' if not program.get('stamps_enabled',True) }}><img data-stamp-image src="{{ stamp_preview(program,0) }}" alt="Cartilla gráfica con el logotipo del negocio"></div>
           <div class="inline-image-editor" data-image-region="hero" data-image-drop="hero" {{ 'hidden' if not program.get('hero') or program.get('stamps_enabled',True) }}><img class="wallet-hero" src="{{ program.get('hero','') }}" alt="Imagen principal" data-upload-preview="hero"><button type="button" class="image-remove" data-remove-image="hero" aria-label="Quitar imagen principal">×</button></div>
         </article>
         <div class="preview-simulator"><span>Simular progreso</span><div class="stepper"><button type="button" data-stamp-step="-1" aria-label="Quitar un sello de la simulación">−</button><output data-progress-label aria-live="polite">0 / {{ program.goal }}</output><button type="button" data-stamp-step="1" aria-label="Añadir un sello a la simulación">+</button></div><span class="hint">Solo es una vista de prueba</span></div>
+        <section class="panel center web-extras" data-web-extras hidden><p>Muéstralo al negocio para recibir tu sello.</p><progress max="{{ program.goal }}" value="0" data-web-progress aria-label="Progreso de sellos simulado"></progress><p><span data-web-progress-text>0 de {{ program.goal }} sellos</span> · <span>{{ program.reward }}</span></p><img src="{{ url_for('static',filename='images/add-to-wallet-button.png') }}" alt="Agregar a Google Wallet" width="200"></section>
       </section>
 
       <section id="panel-detalles" class="wallet-details-view" role="tabpanel" aria-labelledby="tab-detalles" data-editor-panel>
@@ -59,14 +67,16 @@
       <div class="editor-tabs editor-bottom-tabs" role="tablist" aria-label="Regiones de Google Wallet"><button type="button" role="tab" id="tab-tarjeta" aria-controls="panel-tarjeta" aria-selected="true" data-editor-tab>Tarjeta</button><button type="button" role="tab" id="tab-detalles" aria-controls="panel-detalles" aria-selected="false" data-editor-tab>Detalles</button></div>
     </div>
 
-    <aside class="editor-tools" aria-label="Personalizar tarjeta">
+    <dialog class="editor-tools tools-sheet sheet" id="tools-sheet" aria-labelledby="tools-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <div class="heading tools-heading"><h2 id="tools-title">Personalizar</h2><button type="button" class="quiet icon-action" data-sheet-close aria-label="Cerrar" title="Cerrar">×</button></div>
       <div class="color-setting"><span class="setting-label">Color de la tarjeta</span><label class="single-color" aria-label="Elegir color de tarjeta"><input type="color" name="primary" value="{{ program.primary }}" aria-label="Elegir color de tarjeta"><span aria-hidden="true">✎</span></label></div>
       <label class="switch-row"><span>Sellos gráficos<small>Con el logotipo del negocio</small></span><input type="checkbox" name="stamps_enabled" value="yes" data-stamps-toggle {{ 'checked' if program.get('stamps_enabled',True) }}><span class="switch" aria-hidden="true"></span></label>
       <button type="button" class="quiet quiet-action" data-image-trigger="hero" data-image-tool="hero">Usar imagen promocional en lugar de cartilla</button>
       <p class="hint">Al activar los sellos, la cartilla ocupa el lugar de la imagen promocional.</p>
       {% if not public_art %}<p class="warning">Para mostrarla en Wallet hace falta un dominio HTTPS accesible.</p>{% endif %}
       <noscript><p class="hint">Puedes editar los campos existentes sin JavaScript. Actívalo para añadir módulos y simular sellos.</p></noscript>
-    </aside>
+    </dialog>
   </div>
   <template data-custom-template="text">{{ detail_card() }}</template><template data-custom-template="date">{{ detail_card({'type':'date'}) }}</template><template data-custom-template="quantity">{{ detail_card({'type':'quantity'}) }}</template>
   <p id="upload-status" role="status" class="hint"></p>

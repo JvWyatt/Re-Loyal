@@ -2,18 +2,43 @@
 {% block content %}
 {% from 'platform/components.html' import icon %}
 <script defer src="{{ url_for('static',filename='vendor/zxing/zxing-browser.min.js') }}"></script>
-<div class="heading"><h1>Sellos</h1></div>
-<section class="panel">
-  <form method="get" class="search"><label for="code">Código de tarjeta</label><input id="code" name="code" value="{{ code }}" placeholder="Escanea o pega el código" required><button class="icon-action" aria-label="Buscar tarjeta" title="Buscar tarjeta">{{ icon('search') }}<span class="action-label">Buscar</span></button><button class="secondary icon-action" type="button" data-scan aria-label="Usar cámara" title="Usar cámara">{{ icon('camera') }}<span class="action-label">Usar cámara</span></button></form>
-  <video id="scanner" muted playsinline hidden></video><button type="button" class="secondary" data-scan-stop hidden>Detener cámara</button><label class="qr-photo">{{ icon('image') }} Leer una foto del QR<input type="file" accept="image/*" capture="environment" data-qr-photo></label><p id="scan-status" class="hint" role="status"></p>
+{% set staff = user.get('access')=='staff' %}
+<div class="scan-screen" data-scan-screen {{ 'data-has-card' if card }}>
+{% if not card %}
+<section class="scan-stage" aria-label="Escáner de tarjetas">
+  <video id="scanner" muted playsinline hidden></video>
+  <div class="scan-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <p id="scan-status" class="scan-hint" role="status">Apunta al QR individual del cliente.</p>
+  <div class="scan-idle" data-scan-idle hidden>{{ icon('camera') }}<p>La cámara está apagada.</p><button type="button" data-scan>Activar cámara</button></div>
+  <div class="scan-controls">
+    <button type="button" class="scan-circle" data-manual-open aria-label="Escribir el código a mano" title="Escribir código">{{ icon('keyboard') }}</button>
+    <label class="scan-circle" title="Leer una foto del QR">{{ icon('image') }}<span class="sr-only">Leer una foto del QR</span><input type="file" accept="image/*" capture="environment" data-qr-photo></label>
+    <button type="button" class="scan-circle danger-stop" data-scan-stop aria-label="Detener cámara" title="Detener cámara" hidden>{{ icon('close') }}</button>
+  </div>
 </section>
+<dialog class="sheet" id="manual-sheet" aria-labelledby="manual-title">
+  <div class="sheet-grip" aria-hidden="true"></div>
+  <div class="heading"><h2 id="manual-title">Código de tarjeta</h2><button type="button" class="quiet icon-action" data-sheet-close aria-label="Cerrar" title="Cerrar">{{ icon('close') }}</button></div>
+  <form method="get" class="search"><label for="code">Escribe o pega el código<input id="code" name="code" value="{{ code }}" placeholder="Código de la tarjeta" required autocomplete="off" autocapitalize="off" spellcheck="false"></label><button class="icon-action" aria-label="Buscar tarjeta">{{ icon('search') }}<span class="action-label">Buscar</span></button></form>
+  <p class="hint">Nada se registra hasta que confirmes el sello.</p>
+</dialog>
+{% else %}
+<form method="get" hidden><input id="code" name="code" value="{{ code }}"></form>
+{% endif %}
+</div>
 {% if card %}
-<section class="panel">
-  <div class="heading"><div><h2>{{ card.name }}</h2><small>{{ card.phone }} · Ciclo {{ card.cycle }}</small></div><span class="badge">{{ card.stamps }}/{{ card.goal }} sellos</span></div>
+<section class="panel scan-result">
+  <div class="customer-head"><div><h2>{{ card.name }}</h2><small>{{ card.phone }} · Ciclo {{ card.cycle }}</small></div><span class="badge">{{ card.stamps }}/{{ card.goal }} sellos</span></div>
+  <div class="scan-progress"><progress max="{{ card.goal }}" value="{{ card.stamps }}" aria-label="Progreso de sellos"></progress></div>
   <p>{{ 'Recompensa del ciclo entregada' if card.redeemed else ('Recompensa del ciclo disponible' if card.stamps>=card.goal else 'Faltan ' ~ (card.goal-card.stamps) ~ ' sellos') }} · {{ program.reward }}</p>
-  {% if not card.redeemed and card.stamps<card.goal %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='stamp') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation_key" value="{{ operation_key }}"><button>Dar un sello +</button></form>{% endif %}
+  {% set pending=rewards|selectattr('status','equalto','pending')|list %}
+  <div class="big-actions">
+  {% if not card.redeemed and card.stamps<card.goal %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='stamp') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation_key" value="{{ operation_key }}"><button class="big-action">{{ icon('plus') }} Dar un sello</button></form>{% endif %}
+  {% for reward in pending %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='redeem') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation_key" value="{{ operation_key }}-r{{ reward.cycle }}"><input type="hidden" name="reward_cycle" value="{{ reward.cycle }}"><button class="big-action reward">{{ icon('gift') }} Entregar: {{ reward.reward_label }}{% if reward.cycle!=card.cycle %} · ciclo {{ reward.cycle }}{% endif %}</button></form>{% endfor %}
+  </div>
+  <a class="button secondary next-scan" href="{{ url_for('business.scan') }}">{{ icon('scan') }} Escanear siguiente</a>
   {% if card.redeemed %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='cycle') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cycle" value="{{ card.cycle }}"><label class="check"><input type="checkbox" name="confirm" value="yes" required> La recompensa del ciclo actual ya fue entregada. Empezar el siguiente ciclo sin borrar el historial.</label><button>Comenzar nuevo ciclo</button></form>{% endif %}
-  {% if test_tools %}
+  {% if test_tools and not staff %}
   <details class="test-panel"><summary>Probar el ciclo de fidelización</summary>
     <p class="hint">Solo pruebas. Omite el límite diario y queda registrado en el historial. Si usas Wallet REAL, también actualizará ese pase.</p>
     {% if not card.redeemed and card.stamps<card.goal %}
@@ -26,11 +51,11 @@
     {% else %}<p>Entrega la recompensa para probar un nuevo ciclo.</p>{% endif %}
   </details>
   {% endif %}
+  {% if not staff %}
   <details><summary>Estado de Google Wallet</summary><p class="hint">{{ 'Actualizada' if card.wallet_state=='ready' else ('Sincronización pendiente' if card.wallet_state=='pending' else 'No habilitada en DEMO') }} · {{ 'Guardada en Google' if card.has_users else 'Guardado no confirmado' }}</p>{% if card.wallet_error %}<p class="warning">{{ card.wallet_error }}</p>{% endif %}{% if mode=='real' %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='sync') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Comprobar o actualizar</button></form>{% endif %}<small class="url">{{ card.id }}</small></details><div class="actions"><a class="danger-link" href="{{ url_for('business.delete_customer',cid=card.id) }}">Eliminar cliente</a></div>
+  {% endif %}
 </section>
-{% set pending=rewards|selectattr('status','equalto','pending')|list %}
-{% if pending %}<section class="panel"><h2>Recompensas por entregar</h2>{% for reward in pending %}<form method="post" action="{{ url_for('business.movement',cid=card.id,action='redeem') }}" class="list-row"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation_key" value="{{ operation_key }}-r{{ reward.cycle }}"><input type="hidden" name="reward_cycle" value="{{ reward.cycle }}"><span><strong>{{ reward.reward_label }}</strong><small>Ciclo {{ reward.cycle }}</small></span><button class="secondary">Confirmar entrega</button></form>{% endfor %}<p class="hint">Cada entrega se registra en el ciclo donde se ganó; no modifica el avance del ciclo actual.</p></section>{% endif %}
 <section class="panel"><h2>Historial de la tarjeta</h2>{% for item in history %}<div class="list-row"><span>{{ (item.quantity|string) ~ (' sello' if item.quantity==1 else ' sellos') if item.kind=='stamp' else 'Recompensa entregada' }} · Ciclo {{ item.cycle }}{% if item.test %} <span class="badge">Prueba</span>{% endif %}</span><time>{{ item.created_at[:16]|replace('T',' ') }} UTC</time></div>{% else %}<p class="muted">Todavía sin movimientos.</p>{% endfor %}</section>
 {% endif %}
-{% if cycle_starts %}<details class="panel"><summary>Ciclos de prueba iniciados</summary>{% for cycle in cycle_starts %}<div class="list-row"><span>Ciclo {{ cycle.cycle }} · Prueba</span><time>{{ cycle.created_at[:16]|replace('T',' ') }} UTC</time></div>{% endfor %}</details>{% endif %}
+{% if cycle_starts and not staff %}<details class="panel"><summary>Ciclos de prueba iniciados</summary>{% for cycle in cycle_starts %}<div class="list-row"><span>Ciclo {{ cycle.cycle }} · Prueba</span><time>{{ cycle.created_at[:16]|replace('T',' ') }} UTC</time></div>{% endfor %}</details>{% endif %}
 {% endblock %}

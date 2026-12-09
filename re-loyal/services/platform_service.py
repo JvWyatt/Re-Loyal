@@ -67,7 +67,7 @@ class PlatformService:
             for email, password, role, tenant in (
                 ('admin@reloyal.test', 'Admin-Demo-2026!', 'admin', None),
                 ('gol@reloyal.test', 'GolDorado-Demo-2026!', 'business', bid)):
-                db.execute('INSERT INTO users VALUES(?,?,?,?,?)',
+                db.execute('INSERT INTO users(id,email,password_hash,role,business_id) VALUES(?,?,?,?,?)',
                            (uid(), email, generate_password_hash(password), role, tenant))
 
     def login(self, email, password, peer):
@@ -75,7 +75,7 @@ class PlatformService:
         with self.repo.read() as db:
             row = db.execute('SELECT * FROM users WHERE email=?', ((email or '').strip().lower(),)).fetchone()
         valid = check_password_hash(row['password_hash'] if row else self.dummy_hash, password or '')
-        if not row or not valid:
+        if not row or not valid or row['disabled']:
             raise PlatformError('Correo o contraseña incorrectos.')
         return dict(row)
 
@@ -85,11 +85,55 @@ class PlatformService:
             if row and (not auth_tag or not hmac.compare_digest(
                     hashlib.sha256(row['password_hash'].encode()).hexdigest(), auth_tag)):
                 return None
+            if row and row['disabled']:
+                return None
             if row and row['business_id']:
                 if not db.execute('SELECT 1 FROM businesses WHERE id=? AND active=1',
                                   (row['business_id'],)).fetchone():
                     return None
-            return {k: row[k] for k in ('id', 'email', 'role', 'business_id')} if row else None
+            return {k: row[k] for k in ('id', 'email', 'role', 'business_id', 'access')} if row else None
+
+    def staff(self, bid):
+        with self.repo.read() as db:
+            return [dict(r) for r in db.execute('''SELECT id,email,disabled,
+                (SELECT MAX(created_at) FROM movements WHERE actor_id=users.id) AS last_activity
+                FROM users WHERE business_id=? AND access='staff' ORDER BY email''', (bid,))]
+
+    def add_staff(self, bid, email, password):
+        email, hashed = self.account_values(email, password)
+        try:
+            with self.repo.transaction() as db:
+                if db.execute("SELECT COUNT(*) FROM users WHERE business_id=? AND access='staff'", (bid,)).fetchone()[0] >= 20:
+                    raise PlatformError('Máximo 20 empleados por local.')
+                db.execute("INSERT INTO users(id,email,password_hash,role,business_id,access) VALUES(?,?,?,'business',?,'staff')",
+                           (uid(), email, hashed, bid))
+        except sqlite3.IntegrityError:
+            raise PlatformError('Ese correo ya está en uso.') from None
+
+    def set_staff_active(self, bid, user_id, active):
+        """Desactivar conserva la cuenta y su historial; bloquea el acceso de inmediato."""
+        with self.repo.transaction() as db:
+            changed = db.execute("UPDATE users SET disabled=? WHERE id=? AND business_id=? AND access='staff'",
+                                 (0 if active else 1, user_id, bid)).rowcount
+        if not changed:
+            raise PlatformError('Empleado no encontrado.')
+
+    def reset_staff_password(self, bid, user_id, password):
+        _, hashed = self.account_values('x@x.xx', password)
+        with self.repo.transaction() as db:
+            changed = db.execute("UPDATE users SET password_hash=? WHERE id=? AND business_id=? AND access='staff'",
+                                 (hashed, user_id, bid)).rowcount
+        if not changed:
+            raise PlatformError('Empleado no encontrado.')
+
+    def activity(self, bid=None, limit=60):
+        """Movimientos recientes; con bid=None, de todos los locales (administración)."""
+        with self.repo.read() as db:
+            return [dict(r) for r in db.execute('''SELECT m.id,m.kind,m.quantity,m.cycle,m.test,m.created_at,m.card_id,
+                c.name AS customer,u.email AS actor,b.name AS business
+                FROM movements m JOIN cards c ON c.business_id=m.business_id AND c.id=m.card_id
+                JOIN users u ON u.id=m.actor_id JOIN businesses b ON b.id=m.business_id
+                WHERE (? IS NULL OR m.business_id=?) ORDER BY m.created_at DESC LIMIT ?''', (bid, bid, limit))]
 
     def businesses(self):
         with self.repo.read() as db:
@@ -98,7 +142,7 @@ class PlatformService:
                 (SELECT COALESCE(SUM(quantity),0) FROM movements WHERE business_id=b.id AND kind='stamp') AS stamps,
                 ((SELECT COUNT(*) FROM movements WHERE business_id=b.id AND kind='redeem') +
                  (SELECT COUNT(*) FROM cards WHERE business_id=b.id AND stamps>=goal AND redeemed=0)) AS rewards
-                FROM businesses b LEFT JOIN users u ON u.business_id=b.id
+                FROM businesses b LEFT JOIN users u ON u.business_id=b.id AND u.access='owner'
                 LEFT JOIN programs p ON p.business_id=b.id ORDER BY b.created_at''')]
             for row in rows:
                 row['logo'] = json.loads(row.pop('published') or row.pop('draft'))['logo']
@@ -115,7 +159,8 @@ class PlatformService:
                 bid = uid()
                 db.execute('INSERT INTO businesses(id,name,slug,created_at) VALUES(?,?,?,?)',
                            (bid, name, slug, now()))
-                db.execute('INSERT INTO users VALUES(?,?,?,?,?)', (uid(), email, hashed, 'business', bid))
+                db.execute('INSERT INTO users(id,email,password_hash,role,business_id) VALUES(?,?,?,?,?)',
+                           (uid(), email, hashed, 'business', bid))
                 program = default_program(name)
                 uploads = self.repo.path.parent / 'uploads'
                 uploads.mkdir(parents=True, exist_ok=True)
@@ -136,9 +181,9 @@ class PlatformService:
         try:
             with self.repo.transaction() as db:
                 db.execute('UPDATE businesses SET name=?,active=? WHERE id=?', (name, int(active), bid))
-                db.execute('UPDATE users SET email=? WHERE business_id=?', (email, bid))
+                db.execute("UPDATE users SET email=? WHERE business_id=? AND access='owner'", (email, bid))
                 if password:
-                    db.execute('UPDATE users SET password_hash=? WHERE business_id=?', (hashed, bid))
+                    db.execute("UPDATE users SET password_hash=? WHERE business_id=? AND access='owner'", (hashed, bid))
         except sqlite3.IntegrityError:
             raise PlatformError('Correo ya utilizado.') from None
 

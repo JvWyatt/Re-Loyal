@@ -217,12 +217,12 @@ def test_v2_migration_creates_backup_without_changing_accounts_or_cards(tmp_path
     path=tmp_path/'v2.sqlite3';legacy(path,2)
     with sqlite3.connect(path) as db:
         before=db.execute('SELECT id,name,phone,stamps,goal,object_id,cycle FROM cards').fetchall()
-        accounts=db.execute('SELECT * FROM users').fetchall()
+        accounts=db.execute('SELECT id,email,password_hash,role,business_id FROM users').fetchall()
     backups=migrate(path)
     assert backups and 'pre-v3' in backups[0].name
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT id,name,phone,stamps,goal,object_id,cycle FROM cards').fetchall()==before
-        assert db.execute('SELECT * FROM users').fetchall()==accounts
+        assert db.execute('SELECT id,email,password_hash,role,business_id FROM users').fetchall()==accounts
     with sqlite3.connect(backups[0]) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0]==2
         assert db.execute('SELECT id FROM cards').fetchone()[0]=='c'

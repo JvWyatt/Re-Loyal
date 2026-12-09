@@ -74,7 +74,7 @@ if (remainingFilter) {
     remainingFilter.elements.amount.required = range && remainingFilter.elements.maximum.value !== '';
     remainingFilter.elements.maximum.setCustomValidity(range && remainingFilter.elements.amount.value !== '' && remainingFilter.elements.maximum.value !== '' && Number(remainingFilter.elements.amount.value)>Number(remainingFilter.elements.maximum.value) ? 'El mínimo no puede superar al máximo.' : '');
   };
-  const changed = () => { clearRecipientSelection(); update(); clearTimeout(timer); timer=setTimeout(() => { if (remainingFilter.checkValidity()) remainingFilter.requestSubmit(); }, 600); };
+  const changed = () => { clearRecipientSelection(); update(); clearTimeout(timer); if (remainingFilter.querySelector('dialog[open]')) return; timer=setTimeout(() => { if (remainingFilter.checkValidity()) remainingFilter.requestSubmit(); }, 600); };
   remainingFilter.addEventListener('input', event => { if (event.target.name !== 'q') changed(); });
   remainingFilter.addEventListener('change', event => { if (event.target.name !== 'q') changed(); });
   remainingFilter.addEventListener('submit', () => { clearTimeout(timer); clearRecipientSelection(); });
@@ -261,12 +261,21 @@ if (editor) {
     if (stampPreview) stampPreview.hidden = !enabled;
     if (heroRegion) heroRegion.hidden = enabled || !editor.elements.namedItem('hero')?.value;
     if (stampLabel) { stampLabel.value = `${stampBalance} / ${goal}`; stampLabel.textContent = `${stampBalance} / ${goal}`; }
+    const webProgress = editor.querySelector('[data-web-progress]');
+    if (webProgress) { webProgress.max = goal || 1; webProgress.value = stampBalance; editor.querySelector('[data-web-progress-text]').textContent = `${stampBalance} de ${goal} sellos`; }
     if (!enabled || !stampImage) return;
     const query = new URLSearchParams({balance:stampBalance, logo:editor.elements.namedItem('logo')?.value || ''});
     stampImage.src = '/business/art/preview/' + stampBalance + '.png?' + query;
     stampDirty = false;
   };
   stampToggle?.addEventListener('change', syncStamps);
+  // Vista previa: Google Wallet o tarjeta web (Apple Wallet no tiene integración todavía).
+  editor.querySelectorAll('[data-preview-mode-button]').forEach(button => button.addEventListener('click', () => {
+    const mode = button.dataset.previewModeButton;
+    editor.dataset.previewMode = mode;
+    editor.querySelectorAll('[data-preview-mode-button]').forEach(other => other.setAttribute('aria-pressed', String(other === button)));
+    const extras = editor.querySelector('[data-web-extras]'); if (extras) extras.hidden = mode !== 'web';
+  }));
   editor.querySelectorAll('[data-stamp-step]').forEach(button => button.addEventListener('click', () => {
     stampBalance += Number(button.dataset.stampStep); syncStamps(); update();
   }));
@@ -323,11 +332,13 @@ const scan = document.querySelector('[data-scan]');
 if (scan) {
   const status = document.querySelector('#scan-status'), video = document.querySelector('#scanner');
   const stopButton = document.querySelector('[data-scan-stop]');
+  const idle = document.querySelector('[data-scan-idle]');
   let stream, controls, timer, running = false, accepted = false;
   const stop = () => {
     running = false; if (controls) controls.stop(); controls = null;
     if (stream) stream.getTracks().forEach(track => track.stop()); stream = null;
     video.srcObject = null; video.hidden = true; scan.disabled = false; stopButton.hidden = true;
+    if (idle) idle.hidden = false; document.body.classList.remove('scanning');
     clearTimeout(timer);
   };
   const accept = raw => {
@@ -336,7 +347,7 @@ if (scan) {
       status.textContent = 'Este QR no identifica una tarjeta individual de RE-LOYAL.'; return false;
     }
     if (accepted) return true;
-    accepted = true; stop();
+    accepted = true; stop(); navigator.vibrate?.(40);
     document.querySelector('#code').value = code; document.querySelector('#code').form.requestSubmit(); return true;
   };
   const detector = async () => {
@@ -349,12 +360,13 @@ if (scan) {
   scan.addEventListener('click', async () => {
     accepted = false;
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      status.textContent = 'La cámara en vivo necesita HTTPS o localhost. Usa una foto del QR o introduce el código.'; return;
+      status.textContent = 'La cámara en vivo necesita HTTPS o localhost. Usa una foto del QR o introduce el código.'; if (idle) idle.hidden = false; return;
     }
     scan.disabled = true;
     try {
       stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
-      running = true; video.srcObject = stream; video.hidden = false; stopButton.hidden = false; await video.play();
+      running = true; video.srcObject = stream; video.hidden = false; stopButton.hidden = false;
+      if (idle) idle.hidden = true; document.body.classList.add('scanning'); await video.play();
       status.textContent = 'Apunta al QR individual del cliente. Nada se registra hasta que confirmes el sello.';
       timer = setTimeout(() => { stop(); status.textContent = 'Escaneo detenido. Puedes intentarlo de nuevo o usar una foto.'; },45000);
       const native = await detector();
@@ -391,7 +403,50 @@ if (scan) {
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
   window.addEventListener('pagehide', stop);
+  // La cámara es la pantalla: se intenta abrir sola salvo que el permiso ya esté denegado.
+  if (idle) idle.hidden = false;
+  const autostart = () => scan.click();
+  if (navigator.permissions?.query) {
+    navigator.permissions.query({name:'camera'}).then(result => {
+      if (result.state === 'denied') status.textContent = 'Permiso de cámara denegado. Habilítalo en el navegador o escribe el código.';
+      else autostart();
+    }).catch(autostart);
+  } else autostart();
 }
+// Hojas inferiores (más, código manual, filtros) y tema/menú lateral.
+document.querySelectorAll('[data-sheet-open]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.sheetOpen)?.showModal()));
+document.querySelectorAll('[data-manual-open]').forEach(button => button.addEventListener('click', () => {
+  const sheet = document.getElementById('manual-sheet'); sheet?.showModal(); sheet?.querySelector('input')?.focus();
+}));
+document.querySelectorAll('dialog.sheet,dialog.filter-sheet').forEach(sheet => {
+  sheet.querySelectorAll('[data-sheet-close]').forEach(button => button.addEventListener('click', () => sheet.close()));
+  sheet.addEventListener('click', event => {
+    const box = sheet.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) sheet.close();
+  });
+});
+document.querySelectorAll('[data-filter-open]').forEach(button => button.addEventListener('click', () => document.getElementById('filters-sheet')?.showModal()));
+const navCollapse = document.querySelector('[data-nav-collapse]');
+if (navCollapse) {
+  const apply = collapsed => {
+    document.documentElement.dataset.nav = collapsed ? 'collapsed' : '';
+    navCollapse.setAttribute('aria-pressed', String(collapsed));
+    try { localStorage.setItem('reloyal-nav', collapsed ? 'collapsed' : 'open'); } catch (_) {}
+  };
+  apply(document.documentElement.dataset.nav === 'collapsed');
+  navCollapse.addEventListener('click', () => apply(document.documentElement.dataset.nav !== 'collapsed'));
+}
+const themeSelect = document.querySelector('[data-theme-select]');
+if (themeSelect) {
+  let saved = 'auto'; try { saved = localStorage.getItem('reloyal-theme') || 'auto'; } catch (_) {}
+  themeSelect.value = saved;
+  themeSelect.addEventListener('change', () => {
+    const value = themeSelect.value;
+    try { value === 'auto' ? localStorage.removeItem('reloyal-theme') : localStorage.setItem('reloyal-theme', value); } catch (_) {}
+    if (value === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = value;
+  });
+}
+document.addEventListener('click', event => document.querySelectorAll('.row-menu[open]').forEach(menu => { if (!menu.contains(event.target)) menu.open = false; }));
 
 // Instalación y conexión: nunca encolar sellos/canjes en el dispositivo.
 let installPrompt;

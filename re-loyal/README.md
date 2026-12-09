@@ -117,7 +117,7 @@ Un timeout o una respuesta perdida puede significar que el proveedor ya aceptó 
 aviso. Esas entregas quedan con resultado incierto y **no se repiten automáticamente**;
 el reintento manual advierte que puede mostrar otro aviso. Los endpoints 404/410 se
 desactivan conservando el historial y sus referencias. Véanse las
-[garantías del editor y correcciones asociadas](docs/editor-visual.md).
+[garantías del editor y correcciones asociadas](docs/editor-visual.md). Navegación por rol, empleados y diseño adaptativo: [docs/adaptive-ui.md](docs/adaptive-ui.md).
 
 ### Apple Wallet
 

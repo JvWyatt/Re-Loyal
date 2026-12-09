@@ -1,0 +1,9 @@
+{% extends 'platform/base.html' %}{% block content %}
+{% from 'platform/components.html' import icon %}
+<div class="consumer narrow"><h1>Mis premios</h1>
+<section class="panel">
+  {% for reward in rewards %}<div class="list-row"><span><strong>{{ reward.reward_label }}</strong><small>Ciclo {{ reward.cycle }}</small></span><span class="badge">{{ 'Disponible' if reward.status=='pending' else 'Entregado' }}</span></div>
+  {% else %}<div class="empty-state">{{ icon('gift') }}<h3>Aún no tienes premios</h3><p>Te faltan {{ card.goal-card.stamps }} {{ 'sello' if card.goal-card.stamps==1 else 'sellos' }} para el siguiente: {{ program.reward }}.</p></div>{% endfor %}
+  {% if rewards %}<p class="hint">Muestra tu tarjeta al negocio para recibir un premio disponible.</p>{% endif %}
+</section></div>
+{% endblock %}

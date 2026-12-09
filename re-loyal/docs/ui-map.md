@@ -34,3 +34,10 @@
 - No Apple, avisos push recibidos, OTP o cámara física «simulados como funcionando». Se distingue implementación, prueba por API y prueba pendiente en dispositivo.
 
 Referencias aplicadas: [NN/g progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/), [W3C modal dialog](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) y [WCAG 2.2 target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html). El área 44 px elegida supera el mínimo AA y favorece el uso habitual con una mano.
+
+## Navegación adaptativa (v7)
+
+Barra inferior en teléfono/tableta y lateral colapsable en escritorio, distinta por rol:
+[mapa, componentes y verificación](adaptive-ui.md). Nuevas pantallas: Actividad
+`/business/activity` y `/admin/activity`, Equipo `/business/team` y Premios del cliente
+`/p/<slug>/rewards`.

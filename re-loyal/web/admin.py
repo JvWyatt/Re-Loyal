@@ -17,6 +17,10 @@ def create_admin(store):
             return redirect(url_for('admin.index'), 303)
         return render_template('platform/admin.html', businesses=store.businesses())
 
+    @bp.get('/activity')
+    def activity():
+        return render_template('platform/activity.html', items=store.activity(None, 100), scope='admin')
+
     @bp.post('/<bid>/manage')
     def manage(bid):
         store.business(bid)

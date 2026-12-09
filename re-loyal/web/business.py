@@ -15,6 +15,7 @@ from services.loyalty_programs import economic
 from services.platform_service import uid
 from services.push import PushCampaigns, readiness as push_readiness
 from services.wallet_campaigns import SEGMENTS, STATUS, WalletCampaigns
+from web.navigation import STAFF_ENDPOINTS
 from web.platform import role
 
 
@@ -74,6 +75,9 @@ def create_business_blueprint(store, sync, config):
 
     @bp.before_request
     def context_guard():
+        # Autorización de empleados en servidor: la navegación oculta, esto impide.
+        if g.user and g.user.get('access') == 'staff' and request.endpoint not in STAFF_ENDPOINTS:
+            abort(403)
         if request.method == 'POST':
             supplied = request.form.get('business_context')
             if supplied and supplied != tenant():
@@ -415,6 +419,28 @@ def create_business_blueprint(store, sync, config):
         sync.request_refresh(tenant())
         sync.request_revocations(tenant())
         return redirect(url_for('business.settings'), 303)
+
+    @bp.get('/activity')
+    def activity():
+        return render_template('platform/activity.html', items=store.activity(tenant()), scope='business')
+
+    @bp.route('/team', methods=['GET', 'POST'])
+    def team():
+        if request.method == 'POST':
+            action = request.form.get('action')
+            if action == 'add':
+                store.add_staff(tenant(), request.form.get('email'), request.form.get('password'))
+                flash('Empleado creado. Comparte su contraseña por un canal seguro.')
+            elif action in ('enable', 'disable'):
+                store.set_staff_active(tenant(), request.form.get('user'), action == 'enable')
+                flash('Acceso actualizado.')
+            elif action == 'password':
+                store.reset_staff_password(tenant(), request.form.get('user'), request.form.get('password'))
+                flash('Contraseña actualizada.')
+            else:
+                raise PlatformError('Acción no válida.')
+            return redirect(url_for('business.team'), 303)
+        return render_template('platform/team.html', staff=store.staff(tenant()))
 
     @bp.get('/rewards')
     def rewards():
