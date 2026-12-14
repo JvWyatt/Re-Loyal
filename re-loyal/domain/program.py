@@ -10,6 +10,33 @@ ASSETS = frozenset({'gol_dorado_logo.png', 'gol_dorado_sello_vacio.png',
 DEFAULT_VISIBLE = ()
 
 
+# Máximo de espacios de una cartilla; por encima solo existe la barra de progreso.
+MAX_STAMP_ICONS = 8
+# El premio es el título grande de Google Wallet, cuyo tamaño no se puede cambiar. A partir de 20
+# caracteres Google advierte que puede recortarse en pantallas pequeñas.
+MAX_REWARD = 20
+# Código de muestra con la forma real (32 hex): el editor muestra bajo el QR exactamente lo que codifica.
+SAMPLE_CODE = 'a1b2c3d4e5f64708a9b0c1d2e3f40516'
+
+
+def progress_style(program, goal=None):
+    """'stamps' o 'bar' efectivo: la elección del negocio, salvo que la meta supere el máximo."""
+    goal = int(goal or program.get('goal') or 0)
+    if goal > MAX_STAMP_ICONS:
+        return 'bar'
+    style = program.get('progress_style', 'stamps')
+    return style if style in ('stamps', 'bar') else 'stamps'
+
+
+def progress_field(program, card):
+    """(etiqueta, valor) siempre como texto: así el cero no desaparece en Wallet."""
+    goal = max(1, int(card['goal']))
+    stamps = max(0, min(int(card['stamps'] or 0), goal))
+    if progress_style(program, goal) == 'bar':
+        return 'Completado', f'{(stamps * 100 + goal // 2) // goal} %'
+    return 'Sellos', f'{stamps}/{goal}'
+
+
 class PlatformError(ValueError):
     pass
 
@@ -104,6 +131,22 @@ def email_address(value):
     return value
 
 
+def birth_date(value, required=True):
+    """Fecha de nacimiento ISO (YYYY-MM-DD). Solo sirve para cumpleaños y recuperación."""
+    value = (value or '').strip()
+    if not value:
+        if required:
+            raise PlatformError('Introduce tu fecha de nacimiento.')
+        return ''
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        raise PlatformError('Fecha de nacimiento inválida.') from None
+    if not date(1900, 1, 1) <= parsed <= date.today():
+        raise PlatformError('Fecha de nacimiento inválida.')
+    return parsed.isoformat()
+
+
 def image_url(value, required=False):
     value = (value or '').strip()
     if not value and not required:
@@ -119,7 +162,21 @@ def image_url(value, required=False):
     return value
 
 
-def validate_program(data):
+def apple_settings(raw):
+    """Ajustes propios de Apple Wallet (PassKit). El resto del diseño es el mismo que el de Google."""
+    raw = raw if isinstance(raw, dict) else {}
+    logo_text = str(raw.get('logo_text') or '').strip()
+    if len(logo_text) > 30 or any(ord(c) < 32 for c in logo_text):
+        raise PlatformError('Texto del logotipo de Apple: máximo 30 caracteres.')
+    strip = raw.get('strip', True)
+    if not isinstance(strip, bool):
+        raise PlatformError('Opción de imagen de franja inválida.')
+    return {'logo_text': logo_text, 'strip': strip}
+
+
+def validate_program(data, *, strict=True):
+    """`strict` valida lo que envía el comercio. Con `strict=False` (datos ya guardados) una cartilla
+    antigua con más de 8 sellos se convierte en barra en lugar de bloquear el editor."""
     result = {k: text(data.get(k, ''), label, limit) for k, label, limit in (
         ('business', 'Negocio', 80), ('name', 'Programa', 80),
         ('description', 'Descripción', 500), ('reward', 'Recompensa', 200),
@@ -137,14 +194,31 @@ def validate_program(data):
         result[key] = value.upper()
     for key in ('logo', 'empty', 'stamp', 'final', 'reward_image'):
         result[key] = image_url(data.get(key), required=(key == 'logo'))
-    result['hero'] = image_url(data.get('hero'))
-    result['front_layout'] = data.get('front_layout', 'balance_first')
-    if result['front_layout'] not in ('balance_first', 'holder_first'):
-        raise PlatformError('Distribución de tarjeta inválida.')
-    stamps_enabled = data.get('stamps_enabled', True)
-    if not isinstance(stamps_enabled, bool):
-        raise PlatformError('Opción de sellos gráficos inválida.')
-    result['stamps_enabled'] = stamps_enabled
+    if strict and len(result['reward']) > MAX_REWARD:
+        raise PlatformError(f'El premio admite hasta {MAX_REWARD} caracteres.')
+    # Solo hay dos modalidades (cartilla o barra) y la imagen de progreso siempre se muestra:
+    # el interruptor de sellos gráficos y la imagen promocional que la sustituía se retiraron.
+    result['stamps_enabled'] = True
+    result['hero'] = ''
+    style = data.get('progress_style', 'stamps')
+    if style not in ('stamps', 'bar'):
+        raise PlatformError('Estilo de progreso inválido.')
+    if style == 'stamps' and result['goal'] > MAX_STAMP_ICONS:
+        if strict:
+            raise PlatformError(f'La cartilla admite de 1 a {MAX_STAMP_ICONS} sellos. '
+                                'Para más sellos usa la barra de progreso.')
+        style = 'bar'
+    result['progress_style'] = style
+    for key, label in (('stamp_icon', 'Imagen del sello'), ('final_icon', 'Imagen del sello final')):
+        value = (data.get(key) or '').strip()
+        if value and not re.fullmatch(r'/media/[a-f0-9]{32}\.png', value):
+            raise PlatformError(f'{label} inválida.')
+        result[key] = value
+    special = data.get('final_special', False)
+    if not isinstance(special, bool):
+        raise PlatformError('Opción de sello final inválida.')
+    result['final_special'] = special
+    result['apple'] = apple_settings(data.get('apple'))
     result['visible_fields'], result['custom_fields'] = information_fields(data)
     return result
 
@@ -153,9 +227,10 @@ def default_program(name='Gol Dorado', logo=''):
     return {'business': name, 'name': 'Club ' + name, 'goal': 7,
             'description': ('Un sello por cada día que alquiles una cancha.' if name == 'Gol Dorado'
                             else 'Un sello por cada día que nos visites.'),
-            'reward': 'Una hora de cancha gratis' if name == 'Gol Dorado' else 'Una recompensa especial',
+            'reward': '1 hora de cancha' if name == 'Gol Dorado' else 'Un premio especial',
             'conditions': 'Máximo un sello al día. Canjea la recompensa antes de comenzar el siguiente ciclo.',
             'primary': '#183E37', 'secondary': '#D9E9B4',
             'logo': logo or '/assets/gol_dorado_logo.png',
             'empty': '', 'stamp': '', 'final': '', 'reward_image': '', 'stamps_enabled': True,
+            'progress_style': 'stamps', 'stamp_icon': '', 'final_special': False, 'final_icon': '', 'apple': {'logo_text': '', 'strip': True},
             'visible_fields': list(DEFAULT_VISIBLE), 'custom_fields': []}

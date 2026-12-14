@@ -11,7 +11,8 @@ from google.oauth2 import service_account
 from requests.exceptions import RequestException
 
 from services.jwt_service import save_link
-from services.wallet_design import balances, class_payload, object_payload
+from domain.program import progress_field
+from services.wallet_design import class_payload, object_payload
 
 BASE_URL = 'https://walletobjects.googleapis.com/walletobjects/v1'
 SCOPE = 'https://www.googleapis.com/auth/wallet_object.issuer'
@@ -177,7 +178,7 @@ class GoogleWallet:
                 else:
                     actual = self.resource_data(response)
                     self.verify_object(actual, body)
-                    self.verify_native_balances(actual, card)
+                    self.verify_native_balances(actual, card, program)
                     return actual.get('hasUsers') is True
             actual = self.resource_data(response)
             # El nombre es editable por el titular autenticado; identidad y QR no lo son.
@@ -186,7 +187,7 @@ class GoogleWallet:
             # Actualizar el saldo es silencioso: no consumir avisos como efecto lateral.
             updated = self.resource_data(self.request(session, 'PATCH', resource, body))
             self.verify_object(updated, body)
-            self.verify_native_balances(updated, card)
+            self.verify_native_balances(updated, card, program)
             return updated.get('hasUsers', actual.get('hasUsers', False)) is True
 
     def revoke(self, class_id, object_id, card_id):
@@ -202,7 +203,7 @@ class GoogleWallet:
                 raise WalletError('Identidad del pase no coincide. No se modificó otra tarjeta.')
             revoked = self.resource_data(self.request(session, 'PATCH', resource, {
                 'state': 'EXPIRED', 'accountName': 'Tarjeta dada de baja',
-                'loyaltyPoints': {'label': 'Sellos', 'balance': {'int': 0}},
+                'loyaltyPoints': {'label': 'Sellos', 'balance': {'string': '0', 'int': None}},
                 'secondaryLoyaltyPoints': None,
                 'barcode': {'type': 'QR_CODE', 'value': 'revoked-' + card_id},
                 'messages': [], 'heroImage': None, 'imageModulesData': [],
@@ -215,20 +216,19 @@ class GoogleWallet:
                     or not isinstance(barcode, dict) or barcode.get('value') != 'revoked-' + card_id
                     or revoked.get('messages')):
                 raise WalletError('Google no confirmó la retirada de los datos del pase. Reintenta la baja.')
-            self.verify_balance(revoked, 0)
+            self.verify_balance(revoked, '0')
 
     @staticmethod
-    def verify_native_balances(actual, card):
-        expected = balances(card)
-        GoogleWallet.verify_balance(actual, expected['remaining'])
+    def verify_native_balances(actual, card, program):
+        GoogleWallet.verify_balance(actual, progress_field(program, card)[1])
         if actual.get('secondaryLoyaltyPoints') is not None:
             raise WalletError('Google conservó un indicador secundario que la vista principal ya no utiliza.')
 
     @staticmethod
-    def verify_balance(actual, stamps):
+    def verify_balance(actual, expected):
         points = actual.get('loyaltyPoints', {})
         balance = points.get('balance', {}) if isinstance(points, dict) else {}
-        if not isinstance(balance, dict) or balance.get('int') != stamps:
+        if not isinstance(balance, dict) or balance.get('string') != expected:
             raise WalletError('Google no confirmó el saldo de sellos. Reintenta la sincronización.')
 
     def message(self, class_id, object_id, card_id, message_id, header, body, *, reconcile=False,

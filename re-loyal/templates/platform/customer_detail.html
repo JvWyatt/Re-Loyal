@@ -1,31 +1,28 @@
 {% extends 'platform/base.html' %}{% block content %}
-{% from 'platform/components.html' import icon_link %}
-<div class="heading"><h1>{{ card.name }}</h1><a class="button secondary" href="{{ url_for('business.customers') }}">Clientes</a></div>
+{% from 'platform/components.html' import icon %}
+<div class="heading"><div><span class="eyebrow">Cliente</span><h1>{{ card.name }}</h1></div><a class="button secondary" href="{{ url_for('business.customers') }}">{{ icon('chevron-left') }} <span class="action-label">Clientes</span></a></div>
 <div class="detail-grid">
   <section class="panel">
-    <div class="heading"><h2>Tarjeta</h2><span class="badge">{{ 'Recompensa entregada' if card.redeemed else ('Lista para canjear' if card.stamps>=card.goal else 'En progreso') }}</span></div>
-    <p><strong>{{ card.stamps }} de {{ card.goal }} sellos</strong> · ciclo {{ card.cycle }}{% if card.credit %} · {{ card.credit }} de crédito{% endif %}</p>
-    <p class="hint">Código {{ card.id }}</p>
-    <p class="hint">Google Wallet: {{ 'pase guardado' if card.has_users else ('pendiente' if card.wallet_state=='pending' else 'no guardado o no confirmado') }}.</p>
-    <div class="actions"><a class="button" href="{{ url_for('business.scan', code=card.id) }}">Sellos y canje</a><a class="button secondary" href="{{ url_for('business.restart_customer', cid=card.id) }}">Reiniciar ciclo</a><a class="danger-link" href="{{ url_for('business.delete_customer', cid=card.id) }}">Eliminar cliente</a></div>
+    <div class="heading"><h2>Tarjeta</h2><span class="badge {{ 'ok' if card.stamps>=card.goal and not card.redeemed }}">{{ 'Recompensa lista' if card.stamps>=card.goal and not card.redeemed else ('Entregada' if card.redeemed else 'En progreso') }}</span></div>
+    <progress max="{{ card.goal }}" value="{{ card.stamps }}" aria-label="Progreso de sellos"></progress>
+    <p><strong>{{ card.stamps }} de {{ card.goal }} sellos</strong>{% if card.cycle>1 %} · tarjeta n.º {{ card.cycle }}{% endif %}</p>
+    <div class="actions"><a class="button" href="{{ url_for('business.scan', code=card.id) }}">{{ icon('scan') }} {{ 'Entregar recompensa' if card.stamps>=card.goal and not card.redeemed else 'Dar sello' }}</a>
+    {% if mode=='real' and not card.test_batch %}<form method="post" action="{{ url_for('business.movement', cid=card.id, action='sync') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Actualizar Wallet</button></form>{% endif %}</div>
+    <p class="hint">Google Wallet: {{ 'guardada en el teléfono' if card.has_users else ('pendiente de sincronizar' if card.wallet_state=='pending' else 'sin confirmar') }}.</p>
+    <details><summary>Código de la tarjeta</summary><code class="secret">{{ card.id }}</code><p class="hint">Es lo que contiene su QR. No incluye datos personales.</p></details>
   </section>
   <section class="panel">
-    <h2>Datos de contacto</h2>
-    <form method="post" action="{{ url_for('business.edit_customer', cid=card.id) }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label>Nombre<input name="name" value="{{ card.name }}" required maxlength="80" autocomplete="name"></label>
-      <label>Teléfono<input type="tel" name="phone" value="{{ card.phone }}" required maxlength="25" autocomplete="tel"></label>
-      <label>Correo electrónico (opcional)<input type="email" name="email" value="{{ card.email or '' }}" maxlength="254" autocomplete="email"></label>
-      <label>Código privado (solo para cambiar el teléfono)<input name="recovery_code" autocomplete="off" maxlength="32"></label><p class="hint">Déjalo vacío si no cambias el teléfono.</p>
-      <label class="check"><input type="checkbox" name="marketing" value="yes" {{ 'checked' if card.marketing }}> Acepta comunicaciones por WhatsApp cuando esté disponible.</label>
-      <div class="form-actions"><button>Guardar datos</button></div>
+    <h2>Datos</h2>
+    <form method="post" action="{{ url_for('business.edit_customer', cid=card.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Nombre<input name="name" value="{{ card.name }}" required maxlength="80" autocomplete="off"></label>
+      <label>Teléfono<input type="tel" name="phone" value="{{ card.phone }}" required maxlength="25" autocomplete="off"></label>
+      <label>Correo electrónico (opcional)<input type="email" name="email" value="{{ card.email or '' }}" maxlength="254" autocomplete="off"></label>
+      <label>Fecha de nacimiento<input type="date" name="birth_date" value="{{ card.birth_date or '' }}" min="1900-01-01" max="{{ today }}"></label>
+      <div class="form-actions"><button>Guardar</button></div>
     </form>
-    <p class="hint">El correo es opcional y todavía no se usa para enviar mensajes.</p>
   </section>
 </div>
-<section class="panel"><div class="heading"><h2>Derechos ganados</h2><span class="badge">{{ rewards|length }}</span></div>
-{% for reward in rewards %}<div class="list-row"><span><strong>{{ reward.reward_label }}</strong><small>Ciclo {{ reward.cycle }} · {{ 'Entregado' if reward.status=='redeemed' else ('Disponible' if reward.status=='pending' else 'Expirado') }} · {{ 'condiciones históricas' if reward.source=='legacy_snapshot' else 'condiciones del ciclo' }}</small></span><span class="hint">{{ reward.earned_at[:10] if reward.earned_at else 'fecha no reconstruible' }}</span></div>{% else %}<p class="hint">Sin recompensas ganadas todavía.</p>{% endfor %}</section>
-<section class="panel"><div class="heading"><h2>Movimientos</h2><span class="badge">{{ history|length }}</span></div>
-{% for item in history %}<div class="list-row"><span><strong>{{ 'Sello' if item.kind=='stamp' else 'Canje' }}</strong><small>{{ item.created_at[:10] }} · ciclo {{ item.cycle }}{% if item.test %} · prueba{% endif %}</small></span><span>{{ item.quantity }}</span></div>{% else %}<p class="hint">Sin movimientos.</p>{% endfor %}</section>
-{% if audit %}<section class="panel"><details><summary>Auditoría de datos ({{ audit|length }})</summary>{% for item in audit %}<div class="list-row"><span>{{ item.kind }}</span><span class="hint">{{ item.created_at[:10] }} · {{ item.detail }}</span></div>{% endfor %}</details></section>{% endif %}
+<section class="panel"><div class="heading"><h2>Historial</h2><span class="badge">{{ history|length }}</span></div>
+{% for item in history[:20] %}<div class="list-row"><span><strong>{{ 'Sello' if item.kind=='stamp' else 'Recompensa entregada' }}</strong><small>Tarjeta n.º {{ item.cycle }}</small></span><time>{{ item.created_at[:10] }}</time></div>{% else %}<p class="hint">Sin movimientos todavía.</p>{% endfor %}</section>
+<section class="panel danger-zone"><a class="danger-link" href="{{ url_for('business.delete_customer', cid=card.id) }}">{{ icon('trash') }} Eliminar cliente</a></section>
 {% endblock %}

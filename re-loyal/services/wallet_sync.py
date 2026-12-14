@@ -7,6 +7,7 @@ from domain.program import PlatformError
 from services.google_wallet import GoogleWallet, WalletError
 from services.jwt_service import save_link
 from services.platform_service import now
+from services.wallet_design import MAPPER_VERSION
 from repositories.jobs import enqueue
 from uuid import uuid4
 
@@ -34,7 +35,7 @@ class WalletSync:
         keys = ['refresh:'+uuid4().hex]
         with self.store.repo.transaction() as db:
             enqueue(db, 'program', bid, key=keys[0], payload={'force_program': True})
-            for card in db.execute('SELECT id FROM cards WHERE business_id=?', (bid,)).fetchall():
+            for card in db.execute('SELECT id FROM cards WHERE business_id=? AND test_batch IS NULL', (bid,)).fetchall():
                 keys.append('refresh-card:'+uuid4().hex)
                 enqueue(db, 'card', bid, cid=card['id'], key=keys[-1])
         for key in keys:
@@ -79,6 +80,9 @@ class WalletSync:
             p = db.execute('SELECT * FROM programs WHERE business_id=?', (bid,)).fetchone()
             if not p or not p['published']:
                 return False
+            if cid and db.execute('SELECT 1 FROM cards WHERE business_id=? AND id=? AND test_batch IS NOT NULL',
+                                  (bid, cid)).fetchone():
+                return True  # datos de prueba: nunca se envían a Google
             if p['lease_until'] > tick:
                 return False
             identifiers_valid = (re.fullmatch(r'[0-9]+', self.config.issuer)
@@ -106,11 +110,16 @@ class WalletSync:
                 program['wallet_reward_image'] = self.public_image(program['reward_image'])
             if not self.config.diagnostic(logo=logo)['ready']:
                 raise WalletError('Configuración REAL incompleta. Usa --check-wallet y revisa las imágenes públicas.')
-            if force_program or p['wallet_revision'] != revision:
+            digest = f'{MAPPER_VERSION}:{revision}'
+            if force_program or p['wallet_revision'] != revision or p['wallet_digest'] != digest:
                 self.wallet.sync_program(class_id, program, logo)
                 with self.store.repo.transaction() as db:
-                    db.execute('UPDATE programs SET wallet_revision=?,wallet_error=NULL WHERE business_id=?',
-                                (revision, bid))
+                    db.execute('UPDATE programs SET wallet_revision=?,wallet_digest=?,wallet_error=NULL WHERE business_id=?',
+                                (revision, digest, bid))
+                    if p['wallet_digest'] != digest:
+                        # La plantilla/diseño cambió: las tarjetas ya emitidas se actualizan solas.
+                        db.execute("UPDATE cards SET wallet_state='pending',next_attempt=0 WHERE business_id=? "
+                                   "AND test_batch IS NULL AND object_id IS NOT NULL AND id!=?", (bid, cid or ''))
             program_ready = True
             if not cid:
                 return True
@@ -131,12 +140,13 @@ class WalletSync:
             except Exception:
                 raise WalletError('No se pudo firmar el enlace Wallet. No se creó el objeto.') from None
             # Sellos gráficos: arte público e inmutable por condiciones y saldo, sin PII.
-            api_base = self.config.public_base if self.config.public_base.startswith('https://') else ''
+            api_base = self.config.asset_base or (self.config.public_base if self.config.public_base.startswith('https://') else '')
             terms_id = card.get('terms_id')
-            if api_base and terms_id and program.get('stamps_enabled', True):
+            if api_base and terms_id:
                 balance = min(card['stamps'], card['goal'])
-                hero = f'{api_base}/art/terms/{terms_id}/{balance}.png'
-            elif api_base and program.get('stamps_enabled', True):
+                # `r` versiona la imagen: Google cachea por URL y el diseño cambia sin cambiar las condiciones.
+                hero = f'{api_base}/art/terms/{terms_id}/{balance}.png?r={revision}-{MAPPER_VERSION}'
+            elif api_base:
                 balance = min(card['stamps'], program['goal'])
                 hero = f'{api_base}/art/{bid}/{revision}/{balance}.png'
             else:
@@ -173,13 +183,37 @@ class WalletSync:
         except Exception:
             raise WalletError('No se pudo preparar el enlace de Wallet.') from None
 
+    def queue_stale_programs(self):
+        """Encola la actualización de las clases y pases emitidos con una plantilla o revisión anterior.
+
+        Lo llama el worker al arrancar (un cambio de plantilla solo llega con código nuevo). Claves
+        deterministas: repetir el arranque no duplica trabajos. Nunca incluye datos de prueba."""
+        if self.config.mode != 'real':
+            return 0
+        queued = 0
+        with self.store.repo.transaction() as db:
+            programs = db.execute('''SELECT p.business_id,p.revision,p.wallet_digest FROM programs p
+                JOIN businesses b ON b.id=p.business_id WHERE p.published IS NOT NULL AND p.class_id IS NOT NULL
+                AND b.active=1''').fetchall()
+            for program in programs:
+                bid, digest = program['business_id'], f"{MAPPER_VERSION}:{program['revision']}"
+                if program['wallet_digest'] == digest:
+                    continue
+                enqueue(db, 'program', bid, key=f'template:{bid}:{digest}', payload={'force_program': True})
+                queued += 1
+                for card in db.execute('''SELECT id FROM cards WHERE business_id=? AND test_batch IS NULL
+                        AND object_id IS NOT NULL''', (bid,)).fetchall():
+                    enqueue(db, 'card', bid, cid=card['id'], key=f"template:{card['id']}:{digest}")
+                    queued += 1
+        return queued
+
     def pending(self, limit=25):
         if self.config.mode != 'real':
             return 0
         with self.store.repo.read() as db:
             rows = db.execute('''SELECT c.business_id,c.id FROM cards c JOIN businesses b ON b.id=c.business_id
                 WHERE c.wallet_state IN ('pending','disabled') AND c.next_attempt<=? AND b.active=1
-                ORDER BY c.created_at LIMIT ?''', (int(time.time()), limit)).fetchall()
+                AND c.test_batch IS NULL ORDER BY c.created_at LIMIT ?''', (int(time.time()), limit)).fetchall()
         revoked = self.revoke_pending(limit=limit)
         return revoked + sum(bool(self.sync(r['business_id'], r['id'])) for r in rows)
 
@@ -189,9 +223,12 @@ class WalletSync:
         if not self.sync(bid, force_program=True):
             return 0
         count = 0
-        for card in self.store.cards(bid):
-            if card['wallet_state'] in ('pending', 'disabled'):
-                count += bool(self.sync(bid, card['id']))
+        # Solo identificadores: las tarjetas de prueba nunca se emiten a Google.
+        with self.store.repo.read() as db:
+            rows = db.execute('''SELECT id FROM cards WHERE business_id=? AND test_batch IS NULL
+                AND wallet_state IN ('pending','disabled')''', (bid,)).fetchall()
+        for row in rows:
+            count += bool(self.sync(bid, row['id']))
         return count
 
     def revoke_pending(self, bid=None, *, limit=25, revocation_id=None):

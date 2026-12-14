@@ -11,7 +11,6 @@ from config import Config
 from domain.program import PlatformError, contrast_color, validate_program
 from services.card_art import render_card
 from services.google_wallet import WalletError
-from services.wallet_campaigns import WalletCampaigns
 from tests.test_platform import platform, actor, enroll, login, post
 from tests.test_wallet_platform import setup, transport
 
@@ -19,18 +18,15 @@ from tests.test_wallet_platform import setup, transport
 def test_delete_cleans_every_association_and_releases_phone(platform):
     app,store,bid=platform;store.publish(bid);cid,secret=enroll(store,bid);aid=actor(store,bid)
     store.movement(bid,cid,'stamp',aid)
-    with store.repo.transaction() as db:
-        notification=db.execute('SELECT id FROM notifications LIMIT 1').fetchone()[0]
-        db.execute("INSERT INTO notification_attempts VALUES('attempt',?,'now','failed',NULL,NULL)",(notification,))
     assert not store.delete_customer(bid,cid,aid)
     assert store.cards(bid)==[] and store.totals(bid)=={'stamps':0,'rewards':0}
     with store.repo.transaction() as db:
-        for table in ('cards','movements','events','notifications','notification_attempts','consents','wallet_recipients','cycle_resets'):
+        for table in ('cards','movements','events','consents','wallet_recipients','cycle_resets','message_recipients'):
             assert db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]==0
         assert db.execute('PRAGMA foreign_key_check').fetchall()==[]
     new,new_secret=enroll(store,bid)
     assert new!=cid and new_secret!=secret
-    with pytest.raises(PlatformError):store.recover(bid,'541112345678',secret)
+    with pytest.raises(PlatformError):store.recover(bid,'541112345678',code=secret)
 
 
 def test_delete_requires_confirmation_and_tenant(platform):
@@ -51,11 +47,11 @@ def test_delete_requires_confirmation_and_tenant(platform):
 def test_deleted_customer_session_can_start_again_and_duplicate_is_specific(platform):
     app,store,bid=platform;store.publish(bid);customer=app.test_client()
     customer.get('/p/gol-dorado')
-    data={'name':'Alex','phone':'541112345678','consent':'yes'}
+    data={'name':'Alex','phone':'541112345678','consent':'yes', 'birth_date': '1990-05-17'}
     assert post(customer,'/p/gol-dorado',data).status_code==303
     other=app.test_client();other.get('/p/gol-dorado')
     duplicate=post(other,'/p/gol-dorado',data)
-    assert duplicate.status_code==409 and 'ya está registrado en este local' in duplicate.get_data(as_text=True)
+    assert duplicate.status_code==409 and 'ya está registrado' in duplicate.get_data(as_text=True)
     cid=store.cards(bid)[0]['id'];store.delete_customer(bid,cid,actor(store,bid))
     assert customer.get('/p/gol-dorado/card').status_code==302
     customer.get('/p/gol-dorado')
@@ -77,7 +73,7 @@ def test_admin_manages_local_without_changing_role(platform):
         assert db.execute('SELECT role FROM users WHERE id=?',(uid,)).fetchone()[0]=='admin'
     assert store.card(bid,cid)['stamps']==1
     assert post(client,f'/admin/{other}/manage').status_code==303
-    assert client.get('/business/scan?code='+cid).status_code==400
+    assert 'No encontramos esa tarjeta' in client.get('/business/scan?code='+cid).get_data(as_text=True)
     assert 'Otro local' in client.get('/business/').get_data(as_text=True)
     client.get('/admin/')
     assert client.get('/business/').status_code==302
@@ -89,12 +85,11 @@ def test_normal_cycle_and_daily_limit_across_cycles(platform):
     _,store,bid=platform;p=store.program(bid);p['goal']=1;store.save_program(bid,p);store.publish(bid)
     cid,_=enroll(store,bid);aid=actor(store,bid)
     store.movement(bid,cid,'stamp',aid)
-    with pytest.raises(PlatformError):store.next_cycle(bid,cid,aid,1)
-    store.movement(bid,cid,'redeem',aid)
-    store.next_cycle(bid,cid,aid,1)
-    assert store.card(bid,cid)['cycle']==2 and store.card(bid,cid)['stamps']==0
-    with pytest.raises(PlatformError):store.next_cycle(bid,cid,aid,1)
     with pytest.raises(PlatformError):store.movement(bid,cid,'stamp',aid)
+    store.movement(bid,cid,'redeem',aid)
+    assert store.card(bid,cid)['cycle']==2 and store.card(bid,cid)['stamps']==0   # el ciclo nuevo empieza solo
+    with pytest.raises(PlatformError):store.movement(bid,cid,'redeem',aid)
+    with pytest.raises(PlatformError):store.movement(bid,cid,'stamp',aid)           # un sello al día también entre ciclos
     assert store.cycle_starts(bid,cid)[0]['test']==0
     assert store.totals(bid)=={'stamps':1,'rewards':1}
 
@@ -106,7 +101,7 @@ def test_deleted_google_pass_expires_and_new_registration_uses_new_id(setup,tran
     assert transport.resources['loyaltyObject/'+oid]['state']=='EXPIRED'
     assert transport.resources['loyaltyObject/'+oid]['accountName']=='Tarjeta dada de baja'
     assert transport.resources['loyaltyObject/'+oid]['barcode']['value']!=''+cid
-    new,_=store.enroll(bid,{'name':'Nuevo','phone':'123456789','consent':'yes'})
+    new,_=store.enroll(bid,{'name':'Nuevo','phone':'123456789','consent':'yes', 'birth_date': '1990-05-17'})
     assert sync.sync(bid,new)
     assert store.card(bid,new)['object_id']!=oid
     assert store.revocations(bid)[0]['status']=='done'
@@ -118,22 +113,12 @@ def test_revocation_outage_never_keeps_phone_reserved(setup,transport):
     transport.fail=True
     assert sync.revoke_pending(bid)==0
     assert store.revocations(bid)[0]['status']=='pending'
-    store.enroll(bid,{'name':'De nuevo','phone':'123456789','consent':'yes'})
+    store.enroll(bid,{'name':'De nuevo','phone':'123456789','consent':'yes', 'birth_date': '1990-05-17'})
     transport.fail=False
     assert sync.revoke_pending(bid)==1
     assert transport.resources['loyaltyObject/'+oid]['state']=='EXPIRED'
 
 
-def test_delete_cleans_campaign_and_blocks_inflight_message(setup,transport):
-    import time
-    store,sync,bid,cid,aid=setup;sync.sync(bid,cid)
-    with store.repo.transaction() as db:db.execute('UPDATE cards SET has_users=1,wallet_consent=1 WHERE id=?',(cid,))
-    campaigns=WalletCampaigns(store);campaign=campaigns.prepare(bid,aid,[cid],'Hola','Te esperamos')
-    with store.repo.transaction() as db:db.execute("UPDATE wallet_recipients SET status='sending',lease_until=? WHERE campaign_id=?",(int(time.time())+300,campaign))
-    with pytest.raises(PlatformError):store.delete_customer(bid,cid,aid)
-    with store.repo.transaction() as db:db.execute("UPDATE wallet_recipients SET status='queued',lease_until=0 WHERE campaign_id=?",(campaign,))
-    store.delete_customer(bid,cid,aid)
-    assert campaigns.history(bid)==[]
 
 
 def test_publish_current_form_updates_color_fields_and_same_object(setup,transport):
@@ -162,16 +147,6 @@ def test_download_simple_centered_logo_and_qr(platform):
     assert contrast_color('#BADA49')=='#000000' and contrast_color('#183E37')=='#FFFFFF'
 
 
-def test_lan_business_requires_explicit_optin(tmp_path):
-    config=Config({'SECRET_KEY':'test-lan'});config.lan_business=True
-    app=create_app(config,lan_ip='192.168.1.20',database_path=tmp_path/'p.db');store=app.extensions['platform'];store.seed()
-    client=app.test_client();args={'base_url':'http://192.168.1.20','environ_overrides':{'REMOTE_ADDR':'192.168.1.30'}}
-    html=client.get('/login',**args).get_data(as_text=True)
-    import re
-    token=re.search('name="csrf" value="([^"]+)"',html).group(1)
-    assert client.post('/login',data={'csrf':token,'email':'gol@reloyal.test','password':'GolDorado-Demo-2026!'},**args).status_code==303
-    assert client.get('/business/scan',**args).status_code==200
-    assert client.get('/admin/',**args).status_code==403
 
 
 def test_admin_stale_tab_cannot_save_into_other_local(platform):

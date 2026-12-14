@@ -15,95 +15,35 @@ if (menu && menuButton) {
   });
 }
 document.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click', () => history.back()));
-const messageForm = document.querySelector('#wallet-message-form');
-let clearRecipientSelection = () => {};
+// Mensajes: contador de destinatarios, seleccionar/quitar todos y botón desactivado sin selección.
+const messageForm = document.querySelector('[data-messages]');
 if (messageForm) {
-  const choices = [...messageForm.querySelectorAll('[data-recipient]')];
-  const selectAll = messageForm.querySelector('[data-select-all]');
-  const available = Number(messageForm.dataset.available);
-  const storageKey = 'reloyal-wallet-selection-v2';
-  let state = {key:messageForm.dataset.selectionKey, all:false, ids:[], excluded:[], blocked:[], header:'', body:'',message_type:'TEXT_AND_NOTIFY'};
-  try { const saved = JSON.parse(sessionStorage.getItem(storageKey)); if (saved?.key === state.key) state = saved; } catch (_) { /* El almacenamiento no es requisito para seleccionar en esta página. */ }
-  messageForm.elements.header.value = state.header;
-  messageForm.elements.body.value = state.body;
-  messageForm.elements.message_type.value = state.message_type || 'TEXT_AND_NOTIFY';
-  const save = () => { try { sessionStorage.setItem(storageKey, JSON.stringify(state)); } catch (_) {} };
-  const updateSelected = () => {
-    const selected = state.all ? available-state.excluded.length+state.ids.length : state.ids.length;
-    const blocked = state.blocked.length;
-    choices.forEach(c => { c.checked = state.all && c.dataset.eligible === 'yes' ? !state.excluded.includes(c.value) : state.ids.includes(c.value); });
-    const count = messageForm.querySelector('[data-selection-count]');
+  const boxes = [...messageForm.querySelectorAll('[data-recipient]')];
+  const count = messageForm.querySelector('[data-count]');
+  const send = messageForm.querySelector('[data-send]');
+  const body = messageForm.querySelector('[data-body]');
+  const chars = messageForm.querySelector('[data-chars]');
+  const refresh = () => {
+    const selected = boxes.filter(box => box.checked).length;
     if (count) count.textContent = selected;
-    if (selected > 0) messageForm.querySelector('[data-composer]').open = true;
-    const review = messageForm.querySelector('[data-review-message]');
-    if (review) review.disabled = selected < 1;
-    const ready = selected-blocked;
-    messageForm.querySelector('[data-selection-readiness]').textContent = selected ? `${ready} con pase guardado${blocked ? ` · ${blocked} sin guardado confirmado` : ''}` : 'Selecciona destinatarios para redactar.';
-    if (selectAll) { selectAll.checked = ready > 0 && ready === available; selectAll.indeterminate = ready > 0 && !selectAll.checked; }
-    messageForm.elements.selection_mode.value = state.all ? 'all' : 'explicit';
-    const inputs = messageForm.querySelector('[data-selection-inputs]'); inputs.replaceChildren();
-    for (const [name, values] of [['cards',state.ids],['excluded',state.excluded]]) values.forEach(value => {
-      const input = document.createElement('input'); input.type='hidden'; input.name=name; input.value=value; inputs.append(input);
-    });
-    save();
+    if (send) send.disabled = selected === 0;
+    if (chars && body) chars.textContent = body.value.length;
   };
-  choices.forEach(c => c.addEventListener('change', () => {
-    const exclusion = state.all && c.dataset.eligible === 'yes';
-    const key = exclusion ? 'excluded' : 'ids';
-    state[key] = state[key].filter(id => id !== c.value);
-    if (exclusion ? !c.checked : c.checked) state[key].push(c.value);
-    state.blocked = state.blocked.filter(id => id !== c.value);
-    if (c.checked && c.dataset.eligible !== 'yes') state.blocked.push(c.value);
-    updateSelected();
+  messageForm.querySelectorAll('[data-select]').forEach(button => button.addEventListener('click', () => {
+    boxes.forEach(box => { box.checked = button.dataset.select === 'all'; });
+    refresh();
   }));
-  if (selectAll) selectAll.addEventListener('change', () => { state.all=selectAll.checked; state.ids=[]; state.excluded=[]; state.blocked=[]; updateSelected(); });
-  clearRecipientSelection = () => { state.all=false; state.ids=[]; state.excluded=[]; state.blocked=[]; updateSelected(); };
-  messageForm.querySelector('[data-deselect-all]').addEventListener('click', clearRecipientSelection);
-  messageForm.addEventListener('input', () => { state.header=messageForm.elements.header.value; state.body=messageForm.elements.body.value; state.message_type=messageForm.elements.message_type.value; save(); });
-  messageForm.addEventListener('submit', () => updateSelected());
-  updateSelected();
+  messageForm.addEventListener('change', refresh);
+  messageForm.addEventListener('input', refresh);
+  refresh();
 }
-const remainingFilter = document.querySelector('[data-remaining-filter]');
-if (remainingFilter) {
-  let timer;
-  const update = () => {
-    const range = remainingFilter.elements.comparison.value === 'between';
-    remainingFilter.querySelector('[data-maximum]').hidden = !range;
-    remainingFilter.elements.maximum.disabled = !range;
-    remainingFilter.elements.maximum.required = range && remainingFilter.elements.amount.value !== '';
-    remainingFilter.elements.amount.required = range && remainingFilter.elements.maximum.value !== '';
-    remainingFilter.elements.maximum.setCustomValidity(range && remainingFilter.elements.amount.value !== '' && remainingFilter.elements.maximum.value !== '' && Number(remainingFilter.elements.amount.value)>Number(remainingFilter.elements.maximum.value) ? 'El mínimo no puede superar al máximo.' : '');
-  };
-  const changed = () => { clearRecipientSelection(); update(); clearTimeout(timer); if (remainingFilter.querySelector('dialog[open]')) return; timer=setTimeout(() => { if (remainingFilter.checkValidity()) remainingFilter.requestSubmit(); }, 600); };
-  remainingFilter.addEventListener('input', event => { if (event.target.name !== 'q') changed(); });
-  remainingFilter.addEventListener('change', event => { if (event.target.name !== 'q') changed(); });
-  remainingFilter.addEventListener('submit', () => { clearTimeout(timer); clearRecipientSelection(); });
-  document.querySelector('[data-clear-filter]').addEventListener('click', clearRecipientSelection);
-  update();
-}
-const bulkReset = document.querySelector('[data-bulk-reset]');
-if (bulkReset) {
-  const refreshReset = () => {
-    const count = bulkReset.querySelectorAll('input[name=cards]:checked').length;
-    bulkReset.querySelector('[data-reset-count]').textContent = count;
-    bulkReset.querySelector('[data-reset-submit]').disabled = count === 0;
-  };
-  bulkReset.addEventListener('change', refreshReset); refreshReset();
-}
-const campaignStatus = document.querySelector('[data-campaign-status]');
-if (campaignStatus) {
-  const poll = async () => {
-    try {
-      const response=await fetch(campaignStatus.dataset.campaignStatus, {headers:{Accept:'application/json'},cache:'no-store'});
-      if (!response.ok) throw new Error('No se pudo comprobar el estado.');
-      const result=await response.json();
-      campaignStatus.textContent=`${result.label} · ${result.counts.accepted} aceptados por Google · ${result.counts.queued+result.counts.sending} pendientes`;
-      if (!result.pending) { location.reload(); return; }
-    } catch (_) { campaignStatus.textContent='No se pudo comprobar el estado. Actualiza la página; no repitas el envío.'; }
-    setTimeout(poll, 2000);
-  };
-  setTimeout(poll, 1500);
-}
+// Copiar el enlace público del programa.
+document.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', async () => {
+  const source = button.parentElement.querySelector('[data-copy-source]');
+  try { await navigator.clipboard.writeText(source.value); button.textContent = 'Copiado'; }
+  catch (_) { source.select(); button.textContent = 'Selecciona y copia'; }
+  setTimeout(() => { button.textContent = 'Copiar'; }, 2000);
+}));
 const editor = document.querySelector('#program-editor');
 if (editor) {
   const container = document.querySelector('[data-preview-container]');
@@ -143,7 +83,6 @@ if (editor) {
       const tool=editor.querySelector(`[data-image-tool="${key}"]`);if(tool)tool.hidden=true;
       if (tabs.length) selectTab(key === 'reward_image' ? 1 : 0);
       if (key === 'logo') { clearTimeout(timer); timer = setTimeout(syncStamps, 0); }
-      if (key === 'hero') { const toggle=editor.querySelector('[data-stamps-toggle]');if(toggle){toggle.checked=false;syncStamps();} }
       status.textContent = 'Imagen lista. Guarda y publica para actualizar las tarjetas.'; update();
     } catch (error) { status.textContent = error.message; }
     finally { uploading--; if(!uploading) editor.querySelectorAll('button[name=intent]').forEach(button => button.disabled = false); }
@@ -247,41 +186,186 @@ if (editor) {
     const add = editor.querySelector(`[data-module-add="${key}"]`); if (add) add.hidden = false;
     refreshDetails(); update();
   }));
-  const stampToggle = editor.querySelector('[data-stamps-toggle]');
-  const stampPreview = editor.querySelector('[data-stamp-preview]');
   const stampImage = editor.querySelector('[data-stamp-image]');
   const stampLabel = editor.querySelector('[data-progress-label]');
-  const heroRegion = editor.querySelector('[data-image-region=hero]');
   let stampBalance = 0;
-  let stampDirty = false;
+  const effectiveStyle = () => Number(editor.elements.namedItem('goal')?.value || 0) > Number(editor.dataset.maxStamps)
+    ? 'bar' : (editor.querySelector('[data-progress-style]:checked')?.value || 'stamps');
+  // Mismo cálculo que el servidor (domain.program.progress_field).
+  const syncProgressField = goal => {
+    const bar = effectiveStyle() === 'bar', total = Math.max(1, goal);
+    const label = bar ? 'Completado' : 'Sellos';
+    const value = bar ? `${Math.floor((stampBalance * 100 + Math.floor(total / 2)) / total)} %` : `${stampBalance}/${total}`;
+    const set = (selector, text) => { const node = editor.querySelector(selector); if (node) node.textContent = text; };
+    set('[data-progress-field-label]', label); set('[data-progress-field-value]', value);
+    set('[data-apple-progress-label]', label.toUpperCase()); set('[data-apple-progress-value]', value);
+    const over = goal > Number(editor.dataset.maxStamps);
+    const stampsRadio = editor.querySelector('[data-progress-style][value=stamps]'); if (stampsRadio) stampsRadio.disabled = over;
+    // Límite de la cartilla: no se puede superar; para más sellos hay que elegir la barra.
+    const input = editor.elements.namedItem('goal'), max = effectiveStyle() === 'stamps' ? Number(editor.dataset.maxStamps) : 30;
+    input.max = max;
+    const plus = editor.querySelector('[data-goal-step="1"]'); if (plus) plus.disabled = goal >= max;
+    const minus = editor.querySelector('[data-goal-step="-1"]'); if (minus) minus.disabled = goal <= 1;
+    editor.querySelector('[data-icon-tool]')?.toggleAttribute('hidden', effectiveStyle() === 'bar');
+  };
+  const artUrl = (balance, target) => {
+    const query = new URLSearchParams({balance, logo:editor.elements.namedItem('logo')?.value || '',
+      style:effectiveStyle(),
+      primary:editor.elements.namedItem('primary')?.value || '', goal:editor.elements.namedItem('goal')?.value || '7',
+      icon:editor.elements.namedItem('stamp_icon')?.value || '', final:editor.elements.namedItem('final_icon')?.value || '',
+      special:editor.querySelector('[data-final-toggle]')?.checked ? '1' : '0'});
+    if (target) query.set('target', target);
+    return '/business/art/preview/' + balance + '.png?' + query;
+  };
   const syncStamps = () => {
-    const enabled = Boolean(stampToggle?.checked);
     const goal = Number(editor.elements.namedItem('goal')?.value || 0);
     stampBalance = Math.max(0, Math.min(stampBalance, goal));
-    if (stampPreview) stampPreview.hidden = !enabled;
-    if (heroRegion) heroRegion.hidden = enabled || !editor.elements.namedItem('hero')?.value;
     if (stampLabel) { stampLabel.value = `${stampBalance} / ${goal}`; stampLabel.textContent = `${stampBalance} / ${goal}`; }
-    const webProgress = editor.querySelector('[data-web-progress]');
-    if (webProgress) { webProgress.max = goal || 1; webProgress.value = stampBalance; editor.querySelector('[data-web-progress-text]').textContent = `${stampBalance} de ${goal} sellos`; }
-    if (!enabled || !stampImage) return;
-    const query = new URLSearchParams({balance:stampBalance, logo:editor.elements.namedItem('logo')?.value || ''});
-    stampImage.src = '/business/art/preview/' + stampBalance + '.png?' + query;
-    stampDirty = false;
+    syncProgressField(goal);
+    for (const key of ['stamp_icon', 'final_icon']) {
+      const value = editor.elements.namedItem(key)?.value || '';
+      const shown = value || (key === 'stamp_icon' ? editor.elements.namedItem('logo')?.value || '' : '');
+      const image = editor.querySelector(`[data-icon-current="${key}"]`);
+      if (image) { image.hidden = !shown; if (shown) image.src = shown; image.parentElement.querySelector('[data-icon-star]')?.toggleAttribute('hidden', Boolean(shown)); }
+      editor.querySelector(`[data-icon-reset="${key}"]`)?.toggleAttribute('hidden', !value);
+    }
+    const appleImage = editor.querySelector('[data-apple-strip-image]'); if (appleImage) appleImage.src = artUrl(stampBalance, 'apple');
+    if (stampImage) stampImage.src = artUrl(stampBalance);
   };
-  stampToggle?.addEventListener('change', syncStamps);
-  // Vista previa: Google Wallet o tarjeta web (Apple Wallet no tiene integración todavía).
+  // Formato de tarjeta: Google Wallet o Apple Wallet. La tarjeta web reutiliza el diseño de Google.
   editor.querySelectorAll('[data-preview-mode-button]').forEach(button => button.addEventListener('click', () => {
     const mode = button.dataset.previewModeButton;
     editor.dataset.previewMode = mode;
     editor.querySelectorAll('[data-preview-mode-button]').forEach(other => other.setAttribute('aria-pressed', String(other === button)));
-    const extras = editor.querySelector('[data-web-extras]'); if (extras) extras.hidden = mode !== 'web';
+    editor.querySelectorAll('[data-wallet-view]').forEach(view => { view.hidden = view.dataset.walletView !== mode; });
+    if (mode === 'apple') { refreshApple(); syncStamps(); }
   }));
+  const refreshApple = () => {
+    const text = editor.querySelector('[data-apple-logo-text]');
+    if (text) text.textContent = editor.elements.namedItem('apple_logo_text')?.value.trim() || editor.elements.namedItem('business')?.value || '';
+    const reward = editor.querySelector('[data-apple-reward]'); if (reward) reward.textContent = editor.elements.namedItem('reward')?.value || '';
+    const strip = editor.querySelector('[data-apple-strip]'); if (strip) strip.hidden = !editor.querySelector('[data-apple-strip-toggle]')?.checked;
+    const card = editor.querySelector('[data-apple-pass]');
+    if (card) { const base = editor.querySelector('[data-editor-card]'); card.style.setProperty('--card-bg', base.style.getPropertyValue('--card-bg')); card.style.setProperty('--card-ink', base.style.getPropertyValue('--card-ink')); }
+    const logo = editor.querySelector('.apple-logo'); if (logo) logo.src = editor.elements.namedItem('logo')?.value || logo.src;
+    const back = editor.querySelector('[data-apple-back]');
+    if (back) {
+      const rows = [];
+      editor.querySelectorAll('[data-detail-module]:not([hidden]),[data-custom-row]').forEach(card => {
+        const heading = card.querySelector('.detail-card-heading')?.textContent || card.querySelector('[name=field_label]')?.value || '';
+        const body = card.querySelector('textarea,p')?.value ?? card.querySelector('p')?.textContent ?? '';
+        if (heading.trim() || String(body).trim()) rows.push([heading.trim(), String(body).trim()]);
+      });
+      back.replaceChildren(...(rows.length ? rows.map(([h, b]) => { const item = document.createElement('div'); item.className = 'apple-back-row'; const label = document.createElement('small'); label.textContent = h; const value = document.createElement('p'); value.textContent = b; item.append(label, value); return item; }) : [Object.assign(document.createElement('p'), {className:'hint', textContent:'Sin detalles: añádelos en la pestaña Detalles de Google Wallet.'})]));
+    }
+  };
+  editor.addEventListener('input', event => { if (editor.dataset.previewMode === 'apple') refreshApple(); if (event.target.name === 'goal' || event.target.name === 'primary') syncStamps(); });
+  editor.querySelectorAll('[data-progress-style]').forEach(radio => radio.addEventListener('change', () => { syncStamps(); update(); }));
+  editor.querySelector('[data-apple-strip-toggle]')?.addEventListener('change', () => { refreshApple(); update(); });
+  // Premio (título de la tarjeta), meta con límite, sello final e imágenes de los sellos.
+  const rewardInput = editor.querySelector('[data-reward-input]');
+  const syncReward = () => {
+    if (!rewardInput) return;
+    rewardInput.value = rewardInput.value.replace(/\n/g, ' ');
+    rewardInput.style.height = 'auto'; rewardInput.style.height = rewardInput.scrollHeight + 'px';
+    const text = rewardInput.value.trim();
+    editor.querySelectorAll('[data-reward-mirror],[data-apple-reward]').forEach(node => { node.textContent = text; });
+    const count = editor.querySelector('[data-reward-count]');
+    const limit = rewardInput.maxLength, over = text.length > limit;
+    if (count) { count.textContent = `${text.length} de ${limit} caracteres${over ? ': acórtalo para poder guardar.' : '.'}`; count.classList.toggle('over', over); }
+  };
+  rewardInput?.addEventListener('input', syncReward);
+  rewardInput?.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+  syncReward();
+  const goalInput = editor.elements.namedItem('goal');
+  const clampGoal = () => {
+    const max = Number(goalInput.max || 30);
+    if (Number(goalInput.value) > max) {
+      goalInput.value = max;
+      const note = editor.querySelector('[data-goal-note]'); note?.classList.add('over');
+    } else editor.querySelector('[data-goal-note]')?.classList.remove('over');
+  };
+  goalInput.addEventListener('input', () => { clampGoal(); syncStamps(); });
+  editor.querySelectorAll('[data-goal-step]').forEach(button => button.addEventListener('click', () => {
+    goalInput.value = Math.max(1, Number(goalInput.value || 1) + Number(button.dataset.goalStep));
+    clampGoal(); syncStamps(); update();
+  }));
+  editor.querySelector('[data-final-toggle]')?.addEventListener('change', event => {
+    editor.querySelector('[data-image-choice="final_icon"]').hidden = !event.target.checked; syncStamps(); update();
+  });
+  const imageStatus = editor.querySelector('[data-image-status]');
+  const saveStampImage = async (key, blob) => {
+    const data = new FormData(); data.set('csrf', editor.elements.csrf.value); data.set('purpose', 'stamp_icon');
+    data.set('image', blob, 'sello.png'); if (businessContext) data.set('business_context', businessContext);
+    const response = await fetch('/business/upload', {method:'POST', body:data, headers:{Accept:'application/json'}});
+    if (!response.ok) throw new Error('No se pudo guardar la imagen. Usa PNG/JPEG/WebP de hasta 5 MB.');
+    editor.elements.namedItem(key).value = (await response.json()).url;
+    syncStamps(); update();
+  };
+  editor.querySelectorAll('[data-stamp-upload]').forEach(input => input.addEventListener('change', async () => {
+    const file = input.files[0]; if (!file) return;
+    try {
+      if (file.size > 5 * 1024 * 1024) throw new Error('Elige una imagen de hasta 5 MB.');
+      imageStatus.textContent = 'Guardando imagen…';
+      await saveStampImage(input.dataset.stampUpload, file);
+      imageStatus.textContent = 'Imagen lista. Guarda y publica para actualizar las tarjetas.';
+    } catch (error) { imageStatus.textContent = error.message; }
+    input.value = '';
+  }));
+  editor.querySelectorAll('button[data-icon-reset]').forEach(button => button.addEventListener('click', () => {
+    editor.elements.namedItem(button.dataset.iconReset).value = ''; syncStamps(); update();
+  }));
+  const iconQuery = document.querySelector('[data-icon-query]');
+  if (iconQuery) {
+    const grid = document.querySelector('[data-icon-grid]'), status = document.querySelector('[data-icon-status]');
+    const sheet = document.getElementById('icons-sheet');
+    const suggested = ['mdi:coffee', 'mdi:cup', 'mdi:food-croissant', 'mdi:hamburger', 'mdi:pizza', 'mdi:ice-cream', 'mdi:cupcake', 'mdi:beer',
+      'mdi:content-cut', 'mdi:car-wash', 'mdi:dumbbell', 'mdi:soccer', 'mdi:paw', 'mdi:flower', 'mdi:star', 'mdi:heart', 'mdi:gift', 'mdi:trophy', 'mdi:crown', 'mdi:check-bold'];
+    let target = 'stamp_icon', iconTimer;
+    // Las sugerencias viven en el proyecto (sin depender de Internet); las búsquedas pasan por el servidor.
+    // El color no importa: el dibujo de la cartilla pinta los iconos de un color con el tono de la tarjeta.
+    const svgUrl = name => { const [prefix, icon] = name.split(':'); return suggested.includes(name) ? `/static/vendor/sellos/${icon}.svg` : `/business/icons/svg/${prefix}/${icon}.svg`; };
+    const show = names => grid.replaceChildren(...names.map(name => {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'icon-option'; button.setAttribute('aria-label', 'Usar icono ' + name.split(':')[1].replace(/-/g, ' ')); button.dataset.icon = name;
+      const image = document.createElement('img'); image.alt = ''; image.loading = 'lazy'; image.src = svgUrl(name); button.append(image); return button;
+    }));
+    editor.querySelectorAll('[data-icon-pick]').forEach(button => button.addEventListener('click', () => {
+      target = button.dataset.iconPick; iconQuery.value = ''; show(suggested);
+      status.textContent = 'Sugeridos para fidelización. Busca para ver más (biblioteca abierta Iconify).';
+      document.getElementById('tools-sheet')?.open && document.getElementById('tools-sheet').close();
+      sheet.showModal();
+    }));
+    const search = async () => {
+      const text = iconQuery.value.trim();
+      if (text.length < 2) { show(suggested); return; }
+      status.textContent = 'Buscando…';
+      try {
+        const response = await fetch('/business/icons/search?q=' + encodeURIComponent(text), {headers:{Accept:'application/json'}});
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'No se pudo consultar la biblioteca.');
+        status.textContent = body.icons.length ? 'Toca un icono para usarlo.' : 'Sin resultados. Prueba otra palabra (en inglés suele haber más).';
+        show(body.icons);
+      } catch (error) { status.textContent = error.message; }
+    };
+    iconQuery.addEventListener('input', () => { clearTimeout(iconTimer); iconTimer = setTimeout(search, 350); });
+    iconQuery.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+    grid.addEventListener('click', async event => {
+      const button = event.target.closest('[data-icon]'); if (!button) return;
+      status.textContent = 'Preparando el icono…';
+      try {
+        const image = new Image(); image.src = svgUrl(button.dataset.icon); await image.decode();
+        const canvas = document.createElement('canvas'); canvas.width = canvas.height = 512;
+        const scale = Math.min(512 / (image.naturalWidth || 256), 512 / (image.naturalHeight || 256));
+        const w = (image.naturalWidth || 256) * scale, h = (image.naturalHeight || 256) * scale;
+        canvas.getContext('2d').drawImage(image, (512 - w) / 2, (512 - h) / 2, w, h);
+        await saveStampImage(target, await new Promise(resolve => canvas.toBlob(resolve, 'image/png')));
+        sheet.close();
+      } catch (_) { status.textContent = 'No se pudo cargar ese icono (la biblioteca en línea limita las peticiones). Prueba un sugerido o sube tu imagen.'; }
+    });
+  }
   editor.querySelectorAll('[data-stamp-step]').forEach(button => button.addEventListener('click', () => {
     stampBalance += Number(button.dataset.stampStep); syncStamps(); update();
   }));
-  editor.querySelector('[data-image-trigger=hero]')?.addEventListener('click', () => {
-    if (stampToggle) { stampToggle.checked = false; syncStamps(); update(); }
-  });
   editor.querySelector('[data-details-toggle]')?.addEventListener('click', event => {
     const options = editor.querySelector('[data-details-options]');
     options.hidden = !options.hidden;
@@ -324,6 +408,38 @@ if (editor) {
       row.querySelector('input[name=field_label]')?.focus();
     }));
     refreshCustom();
+  }
+  // Selector de color dentro del panel: el nativo del navegador podía abrirse fuera de la pantalla.
+  const picker = editor.querySelector('[data-color-picker]');
+  if (picker && primary) {
+    const hex = picker.querySelector('[data-color-hex]');
+    const [hue, sat, light] = ['hue', 'sat', 'light'].map(name => picker.querySelector(`[data-color-${name}]`));
+    const toHex = (h, s, l) => {
+      const f = n => { const k = (n + h / 30) % 12, a = s / 100 * Math.min(l / 100, 1 - l / 100); return Math.round(255 * (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); };
+      return ('#' + f(0) + f(8) + f(4)).toUpperCase();
+    };
+    const toHsl = value => {
+      const [r, g, b] = [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16) / 255);
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+      const h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      return [Math.round(h * 60), d ? Math.round(d / (1 - Math.abs(2 * l - 1)) * 100) : 0, Math.round(l * 100)];
+    };
+    const paint = (value, from) => {
+      if (from !== 'sliders') { const [h, s, l] = toHsl(value); hue.value = h; sat.value = s; light.value = l; }
+      if (from !== 'hex') hex.value = value;
+      picker.querySelector('[data-color-current]').style.background = value;
+      picker.style.setProperty('--hue', hue.value);
+    };
+    const choose = (value, from) => {
+      paint(value, from);
+      if (primary.value.toUpperCase() === value) return;
+      primary.value = value; primary.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    [hue, sat, light].forEach(range => range.addEventListener('input', () => choose(toHex(+hue.value, +sat.value, +light.value), 'sliders')));
+    hex.addEventListener('input', () => { const value = '#' + hex.value.trim().replace(/^#/, ''); if (/^#[0-9a-f]{6}$/i.test(value)) choose(value.toUpperCase(), 'hex'); });
+    hex.addEventListener('blur', () => paint(primary.value.toUpperCase()));
+    hex.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+    paint(primary.value.toUpperCase());
   }
   syncVisual(); refreshDetails(); syncStamps();
 }
@@ -414,7 +530,11 @@ if (scan) {
   } else autostart();
 }
 // Hojas inferiores (más, código manual, filtros) y tema/menú lateral.
-document.querySelectorAll('[data-sheet-open]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.sheetOpen)?.showModal()));
+document.querySelectorAll('[data-sheet-open]').forEach(button => button.addEventListener('click', () => {
+  // En escritorio las herramientas del editor ya están a la vista: no abrirlas como ventana.
+  if (button.dataset.sheetOpen === 'tools-sheet' && matchMedia('(min-width:1024px)').matches) return;
+  document.getElementById(button.dataset.sheetOpen)?.showModal();
+}));
 document.querySelectorAll('[data-manual-open]').forEach(button => button.addEventListener('click', () => {
   const sheet = document.getElementById('manual-sheet'); sheet?.showModal(); sheet?.querySelector('input')?.focus();
 }));
@@ -458,73 +578,6 @@ installButtons.forEach(button=>button.addEventListener('click', async()=>{
   if(!installPrompt)return;await installPrompt.prompt();installPrompt=null;installButtons.forEach(item=>item.hidden=true);
 }));
 // Avisos de esta app (PWA Web Push): independientes de Google Wallet y de WhatsApp.
-const pushToggle = document.querySelector('[data-push-toggle]');
-if (pushToggle) {
-  const pushStatus = pushToggle.parentElement.querySelector('[data-push-status]');
-  const setStatus = text => { if (pushStatus) pushStatus.textContent = text; };
-  const toKey = value => {
-    const padding = '='.repeat((4 - value.length % 4) % 4);
-    const raw = atob((value + padding).replace(/-/g, '+').replace(/_/g, '/'));
-    return Uint8Array.from(raw, character => character.charCodeAt(0));
-  };
-  const csrfValue = document.querySelector('meta[name=csrf-token]')?.content || '';
-  const registration = () => navigator.serviceWorker.ready;
-  const currentSubscription = async () => (await registration()).pushManager.getSubscription();
-  const post = async (url, data) => {
-    const body = new FormData(); body.set('csrf', csrfValue);
-    Object.entries(data).forEach(([name, value]) => body.set(name, value));
-    const response = await fetch(url, {method:'POST', body, cache:'no-store', headers:{Accept:'application/json'}});
-    if (!response.ok) { let reason = 'No se pudo completar la operación.'; try { reason = (await response.json()).reason || reason; } catch (_) {} throw new Error(reason); }
-  };
-  const refreshLabel = async () => {
-    try { const subscription = await currentSubscription(); pushToggle.textContent = subscription ? 'Desactivar avisos de esta app' : 'Activar avisos de esta app'; }
-    catch (_) { setStatus('Este navegador no admite avisos de la app.'); }
-  };
-  refreshLabel();
-  pushToggle.addEventListener('click', async () => {
-    pushToggle.disabled = true;
-    try {
-      const subscription = await currentSubscription();
-      if (subscription) {
-        await post(pushToggle.dataset.unsubscribeUrl, {endpoint: subscription.endpoint});
-        await subscription.unsubscribe();
-        setStatus('Avisos desactivados en este dispositivo.');
-      } else {
-        if (!('PushManager' in window)) throw new Error('Este navegador no admite avisos de la app.');
-        if (Notification.permission === 'denied') throw new Error('El navegador bloqueó las notificaciones. Habilítalas en sus ajustes.');
-        if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') throw new Error('No se concedió permiso para mostrar avisos.');
-        const created = await (await registration()).pushManager.subscribe({userVisibleOnly:true, applicationServerKey:toKey(pushToggle.dataset.serverKey)});
-        await post(pushToggle.dataset.subscribeUrl, {subscription: JSON.stringify(created.toJSON())});
-        setStatus('Avisos activados en este dispositivo.');
-      }
-    } catch (error) { setStatus(error.message); }
-    finally { pushToggle.disabled = false; refreshLabel(); }
-  });
-}
-const pushCheck = document.querySelector('[data-push-status-url]');
-if (pushCheck) {
-  const output = document.querySelector('[data-push-status]');
-  pushCheck.addEventListener('click', async () => {
-    try {
-      const response = await fetch(pushCheck.dataset.pushStatusUrl, {headers:{Accept:'application/json'},cache:'no-store'});
-      if (!response.ok) throw new Error();
-      const result = await response.json();
-      const labels = {queued:'en cola',sent:'enviados',failed:'fallidos',expired:'caducados',gone:'sin dispositivo',unknown:'con resultado incierto'};
-      const counts = Object.entries(result.counts).map(([status, count]) => `${count} ${labels[status] || status}`).join(' · ');
-      output.textContent = counts || 'Sin envíos todavía.';
-      if (!result.pending) pushCheck.textContent = 'Estado actualizado';
-    } catch (_) { output.textContent = 'No se pudo comprobar el estado. Actualiza la página; no repitas el envío.'; }
-  });
-}
-const networkStatus = document.querySelector('[data-network-status]');
-const updateNetwork = () => { if(networkStatus) networkStatus.hidden=navigator.onLine; };
-window.addEventListener('online',updateNetwork);window.addEventListener('offline',updateNetwork);updateNetwork();
-document.querySelectorAll('form[method=post]').forEach(form=>form.addEventListener('submit',event=>{
-  if(event.defaultPrevented)return;
-  if(!navigator.onLine || form.dataset.submitting==='yes') {event.preventDefault();updateNetwork();return;}
-  form.dataset.submitting='yes';form.setAttribute('aria-busy','true');
-}));
-window.addEventListener('pageshow',()=>document.querySelectorAll('form[data-submitting]').forEach(form=>{delete form.dataset.submitting;form.removeAttribute('aria-busy');}));
 if('serviceWorker' in navigator && window.isSecureContext) {
   if(document.body.dataset.environment==='production') {
     navigator.serviceWorker.register('/service-worker.js',{updateViaCache:'none'}).then(registration=>{

@@ -11,12 +11,10 @@ from services.runtime import ProcessLock, build_id
 
 
 class WalletWorker:
-    def __init__(self, store, *, sync=None, campaigns=None):
+    def __init__(self, store, *, sync=None):
         from services.wallet_sync import WalletSync
-        from services.wallet_campaigns import WalletCampaigns
         self.store = store
         self.sync = sync or WalletSync(store)
-        self.campaigns = campaigns or WalletCampaigns(store)
         self.jobs = Jobs(store.repo)
         self.owner = uuid4().hex
 
@@ -25,7 +23,7 @@ class WalletWorker:
         count = 0
         with self.store.repo.transaction() as db:
             rows = db.execute('''SELECT c.business_id,c.id FROM cards c JOIN businesses b ON b.id=c.business_id
-                WHERE b.active=1 AND c.wallet_state IN ('pending','disabled')
+                WHERE b.active=1 AND c.test_batch IS NULL AND c.wallet_state IN ('pending','disabled')
                 AND NOT EXISTS (SELECT 1 FROM wallet_jobs j WHERE j.business_id=c.business_id AND j.card_id=c.id AND j.kind='card' AND j.status IN ('queued','running')) LIMIT ?''', (limit,)).fetchall()
             for row in rows:
                 enqueue(db, 'card', row['business_id'], cid=row['id'], key='adopt:'+uuid4().hex)
@@ -34,13 +32,6 @@ class WalletWorker:
                 AND NOT EXISTS (SELECT 1 FROM wallet_jobs j WHERE j.kind='revoke' AND j.card_id=r.card_id AND j.status IN ('queued','running')) LIMIT ?''', (limit-count,)).fetchall()
             for row in rows:
                 enqueue(db, 'revoke', row['business_id'], cid=row['card_id'], key='adopt:'+uuid4().hex, payload={'revocation': row['id']})
-                count += 1
-            rows = db.execute('''SELECT r.* FROM wallet_recipients r JOIN wallet_campaigns c ON c.id=r.campaign_id
-                WHERE c.confirmed_at IS NOT NULL AND r.status IN ('queued','sending','unknown')
-                AND NOT EXISTS (SELECT 1 FROM wallet_jobs j WHERE j.kind='message' AND json_extract(j.payload,'$.recipient')=r.id AND j.status IN ('queued','running','uncertain')) LIMIT ?''', (limit-count,)).fetchall()
-            for row in rows:
-                enqueue(db, 'message', row['business_id'], cid=row['card_id'], key='adopt:'+uuid4().hex,
-                        payload={'campaign': row['campaign_id'], 'recipient': row['id']})
                 count += 1
         return count
 
@@ -81,51 +72,9 @@ class WalletWorker:
             with self.store.repo.read() as db:
                 row = db.execute('SELECT status FROM wallet_revocations WHERE business_id=? AND id=?', (bid, payload['revocation'])).fetchone()
             return ('done', None) if row and row['status'] == 'done' else ('queued', 'Baja pendiente.')
-        if kind == 'message':
-            with self.store.repo.read() as db:
-                row = db.execute('''SELECT r.*,c.actor_id FROM wallet_recipients r JOIN wallet_campaigns c
-                    ON c.id=r.campaign_id AND c.business_id=r.business_id
-                    WHERE r.business_id=? AND r.campaign_id=? AND r.id=?''',
-                    (bid, payload['campaign'], payload['recipient'])).fetchone()
-            if not row:
-                return 'cancelled', 'Destinatario eliminado.'
-            if row['status'] in ('accepted', 'failed', 'skipped', 'expired'):
-                return ('done' if row['status'] in ('accepted', 'expired') else 'failed'), None
-            reconcile = payload.get('reconcile', False) or row['status'] in ('sending', 'unknown')
-            if row['lease_until'] > int(time.time()):
-                return 'queued', 'Lease de destinatario aún activo.'
-            try:
-                self.campaigns.deliver(bid, payload['campaign'], row['id'], row['actor_id'], reconcile=reconcile)
-            except PlatformError:
-                with self.store.repo.transaction() as db:
-                    db.execute('''UPDATE wallet_recipients SET status=?,lease_until=0,error=?
-                        WHERE id=? AND business_id=? AND status IN ('queued','sending','unknown')''',
-                        ('unknown' if reconcile else 'failed', 'Permiso o configuración no disponible; requiere revisión.', row['id'], bid))
-                return ('uncertain' if reconcile else 'failed'), 'Requiere revisión.'
-            with self.store.repo.read() as db:
-                result = db.execute('SELECT status FROM wallet_recipients WHERE id=? AND business_id=?', (row['id'], bid)).fetchone()
-            if not result:
-                return 'cancelled', 'Destinatario eliminado.'
-            status = result['status']
-            if status == 'unknown':
-                return ('uncertain', 'No se reenvía automáticamente.') if reconcile else ('queued', 'Comprobar mediante GET; no reenviar.')
-            return ('done', None) if status in ('accepted', 'expired') else ('failed', 'No enviado.')
-        if kind == 'push':
-            from services.push import PushCampaigns
-            result = PushCampaigns(self.store).deliver(bid, payload['delivery'])
-            if result in ('sent', 'gone', 'expired', 'cancelled'):
-                return 'done', None
-            if result == 'unknown':
-                return 'uncertain', 'Resultado push incierto; no se reenvía automáticamente.'
-            if result == 'failed':
-                return 'failed', 'Aviso push rechazado; requiere revisión manual.'
-            return 'queued', 'Aviso push pendiente.'
-        if kind == 'cleanup':
-            from services.push import PushCampaigns
-            from services.wallet_campaigns import WalletCampaigns
-            WalletCampaigns(self.store).expire(bid)
-            PushCampaigns(self.store).expire(bid)
-            return 'done', None
+        if kind in ('message', 'push', 'cleanup'):
+            # Canales retirados: los mensajes del comercio ya no se envían a través de la tarjeta.
+            return 'cancelled', 'Tipo de trabajo retirado.'
         return 'failed', 'Tipo de trabajo desconocido.'
 
     def run(self, stop, ready=None, parent_pid=None):
@@ -135,17 +84,10 @@ class WalletWorker:
                 ready.send_bytes(b'ready')
                 ready.close()
             try:
-                last_tick = 0
+                self.sync.queue_stale_programs()  # tarjetas emitidas con una plantilla anterior
                 while not stop.is_set():
                     if parent_pid is not None and os.getppid() != parent_pid:
                         break
-                    tick = time.time()
-                    if tick - last_tick >= 30:
-                        last_tick = tick
-                        try:
-                            self.store.loyalty().tick()
-                        except PlatformError:
-                            pass
                     with self.store.repo.transaction() as db:
                         db.execute('INSERT OR REPLACE INTO worker_heartbeats VALUES(?,?,?,?)',
                                    (self.owner, os.getpid(), build, int(time.time())))

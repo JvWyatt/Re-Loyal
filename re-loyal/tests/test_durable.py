@@ -10,9 +10,9 @@ from repositories.jobs import Jobs, enqueue
 from repositories.migrations import _upgrade, migrate, CURRENT_VERSION
 from repositories.platform import PlatformRepository
 from services.wallet_worker import WalletWorker
+from tests.helpers import add_stamps
 from tests.test_platform import platform, actor, enroll
 from tests.test_wallet_platform import setup, transport
-from tests.test_wallet_messages import draft
 
 
 def legacy(path, version):
@@ -198,63 +198,23 @@ def test_worker_backoff_is_bounded_and_preserves_business_commit(setup):
     assert store.card(bid,cid)['stamps'] == 1
 
 
-def test_crash_after_message_accept_is_reconciled_without_second_post(setup, transport, monkeypatch):
-    campaigns, campaign, oid = draft(setup, transport)
-    store, sync, bid, cid, aid = setup
-    campaigns.confirm(bid,aid,campaign,background=True)
-    with store.repo.read() as db:
-        job = db.execute("SELECT id FROM wallet_jobs WHERE kind='message'").fetchone()[0]
-    original = campaigns.wallet.message
-    def crash(*args, **kwargs):
-        original(*args, **kwargs)
-        raise SystemExit('crash después de aceptación')
-    monkeypatch.setattr(campaigns.wallet, 'message', crash)
-    with pytest.raises(SystemExit):
-        WalletWorker(store, campaigns=campaigns).run_once(job_id=job)
-    with store.repo.transaction() as db:
-        db.execute('UPDATE wallet_jobs SET lease_until=0 WHERE id=?', (job,))
-        db.execute('UPDATE wallet_recipients SET lease_until=0 WHERE campaign_id=?', (campaign,))
-    monkeypatch.setattr(campaigns.wallet, 'message', original)
-    assert WalletWorker(store, campaigns=campaigns).run_once(job_id=job)
-    assert campaigns.campaign(bid,campaign)[1][0]['status'] == 'accepted'
-    assert sum(r.endswith('/addMessage') for _,r,_ in transport.calls) == 1
 
 
-def test_unknown_absent_message_stops_at_uncertain_without_post(setup, transport, monkeypatch):
-    from services.google_wallet import WalletError
-    campaigns, campaign, _ = draft(setup,transport)
-    store, _, bid, cid, aid = setup
-    original = campaigns.wallet.message
-    monkeypatch.setattr(campaigns.wallet,'message',Mock(side_effect=WalletError('Respuesta perdida')))
-    campaigns.confirm(bid,aid,campaign)
-    with store.repo.transaction() as db:
-        db.execute("UPDATE wallet_jobs SET available_at=0 WHERE kind='message'")
-        job = db.execute("SELECT id FROM wallet_jobs WHERE kind='message'").fetchone()[0]
-    monkeypatch.setattr(campaigns.wallet,'message',original)
-    worker = WalletWorker(store,campaigns=campaigns)
-    assert worker.run_once(job_id=job)
-    assert not worker.run_once(job_id=job)
-    with store.repo.read() as db:
-        assert db.execute('SELECT status FROM wallet_jobs WHERE id=?', (job,)).fetchone()[0] == 'uncertain'
-    assert campaigns.campaign(bid,campaign)[1][0]['status'] == 'unknown'
-    assert not any(r.endswith('/addMessage') for _,r,_ in transport.calls)
 
 
 def test_profile_cycle_and_publish_enqueue_and_rollback_with_business_change(setup, transport, monkeypatch):
     store, sync, bid, cid, aid = setup
     card = store.card(bid,cid)
     store.update_customer(bid,cid,{'name':'Actualizado','phone':card['phone']})
-    store.config.test_tools = True
-    store.movement(bid,cid,'stamp',aid,quantity=7,test=True)
+    add_stamps(store,bid,cid,aid,7)
     store.movement(bid,cid,'redeem',aid)
-    store.next_cycle(bid,cid,aid,1)
     program = store.program(bid)
     program['primary'] = '#123456'
     store.save_program(bid,program)
     store.publish(bid)
     with store.repo.read() as db:
         assert db.execute("SELECT COUNT(*) FROM wallet_jobs WHERE kind='program'").fetchone()[0] == 2
-        assert {r[0] for r in db.execute("SELECT dedupe_key FROM wallet_jobs WHERE kind='card'")} == {f'card:{cid}:{v}' for v in range(1,7)}
+        assert {r[0] for r in db.execute("SELECT dedupe_key FROM wallet_jobs WHERE kind='card'")} == {f'card:{cid}:{v}' for v in (1,2,3,5,6)}
     before = store.card(bid,cid)
     monkeypatch.setattr('services.platform_service.enqueue_job', Mock(side_effect=RuntimeError('outbox no disponible')))
     with pytest.raises(RuntimeError):

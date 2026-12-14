@@ -1,12 +1,9 @@
-"""Políticas HTTP compartidas. Loopback no sustituye autenticación SaaS."""
+"""Políticas HTTP compartidas: CSRF y cabeceras de seguridad."""
 import hmac
 import hashlib
-import ipaddress
 import secrets
 
 from flask import abort, g, request, session
-
-from services.lan_service import local_peer
 
 
 class FormSecurityError(ValueError):
@@ -32,42 +29,28 @@ def require_csrf(key='csrf'):
         raise FormSecurityError('Sesión inválida. Recarga el formulario.')
 
 
-def require_local_operator():
-    try:
-        allowed = ipaddress.ip_address(request.remote_addr).is_loopback
-    except (ValueError, TypeError):
-        allowed = False
-    if not allowed:
-        abort(403, description='Área de pruebas del negocio disponible solo desde 127.0.0.1.')
-
-
-def _operator_path(path):
-    """Rutas de computadora, incluidos alias; el QR público queda fuera."""
-    return (path == '/' or path == '/cards' or path.startswith('/cards/')
-            or path == '/demo/' or path.startswith('/demo/operator')
-            or path == '/business' or path.startswith('/business/'))
-
-
-def install_security(app, config, lan_ip):
+def restrict_admin_to_local(app):
+    """Servidor público: la administración de la plataforma solo desde la propia máquina (túnel SSH)."""
     @app.before_request
-    def network_policy():
-        if lan_ip:
-            if config.mode != 'demo':
-                abort(503)
-            if not local_peer(request.remote_addr):
-                abort(403)
-            # Se comprueba la ruta porque un 405 no expone un endpoint Flask;
-            # así el teléfono recibe 403 y no un mensaje de método permitido.
-            if _operator_path(request.path) and not config.lan_business:
-                require_local_operator()
-            if request.path.startswith('/admin') or (request.path in ('/login', '/logout') and not config.lan_business):
-                require_local_operator()
+    def admin_only_local():
+        if request.path.startswith('/admin') and request.host.split(':')[0] not in ('127.0.0.1', 'localhost'):
+            abort(403)
 
+
+def install_security(app, config):
     @app.after_request
     def security_headers(response):
-        response.headers['Cache-Control'] = 'no-store'
+        # Las imágenes de progreso son públicas, sin datos personales y con URL versionada: se pueden cachear.
+        if not (request.path.startswith('/art/') and response.status_code == 200):
+            response.headers['Cache-Control'] = 'no-store'
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['X-Content-Type-Options'] = 'nosniff'
+        # El producto no usa cámara, micrófono ni ubicación: se niegan de forma explícita.
+        response.headers['Permissions-Policy'] = (
+            'accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()')
+        # Solo sobre HTTPS: en HTTP el navegador ignora la cabecera y en LAN no aplica.
+        if request.is_secure:
+            response.headers['Strict-Transport-Security'] = 'max-age=31536000'
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
             "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; "

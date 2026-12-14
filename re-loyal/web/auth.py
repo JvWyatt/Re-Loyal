@@ -1,6 +1,6 @@
 import hashlib
 
-from flask import Blueprint, redirect, render_template, request, session, url_for
+from flask import Blueprint, g, redirect, render_template, request, session, url_for
 
 from web.security import csrf_token
 
@@ -17,6 +17,9 @@ def create_auth(store):
             session['auth_tag'] = hashlib.sha256(account['password_hash'].encode()).hexdigest()
             csrf_token()
             return redirect(url_for('admin.index' if account['role'] == 'admin' else 'business.index'), 303)
+        # Con una sesión viva no se vuelve a pedir la contraseña: se sigue trabajando.
+        if g.get('user'):
+            return redirect(url_for('admin.index' if g.user['role'] == 'admin' else 'business.index'))
         return render_template('platform/login.html')
 
     @bp.post('/logout')

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from repositories.schema import SCHEMA, CAMPAIGNS
 
-CURRENT_VERSION = 7
+CURRENT_VERSION = 9
 
 JOBS = '''
 CREATE TABLE wallet_jobs (
@@ -135,6 +135,30 @@ def _upgrade(db, target):
         # ID ni referencia (movimientos, auditoría) cambia; todas las cuentas actuales son propietarias.
         db.execute("ALTER TABLE users ADD COLUMN access TEXT NOT NULL DEFAULT 'owner' CHECK(access IN ('owner','staff'))")
         db.execute('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
+    elif target == 8:
+        # Huella de lo ya enviado a Google (versión del mapper + revisión): los cambios de plantilla
+        # llegan a las tarjetas emitidas sin volver a emitirlas. `test_batch` marca datos de prueba.
+        db.execute("ALTER TABLE programs ADD COLUMN wallet_digest TEXT NOT NULL DEFAULT ''")
+        db.execute('ALTER TABLE cards ADD COLUMN test_batch TEXT')
+        db.execute('CREATE INDEX cards_test_batch ON cards(test_batch) WHERE test_batch IS NOT NULL')
+    elif target == 9:
+        # Aditiva: no borra ni reescribe ninguna fila. Las tablas de mensajes antiguas
+        # (wallet_campaigns, push_*, loyalty_promotions...) se conservan sin uso hasta una limpieza explícita.
+        db.execute('ALTER TABLE cards ADD COLUMN birth_date TEXT')
+        statements(db, '''
+        CREATE INDEX cards_birth ON cards(business_id,birth_date) WHERE birth_date IS NOT NULL;
+        CREATE TABLE message_drafts(id TEXT PRIMARY KEY,business_id TEXT NOT NULL REFERENCES businesses(id),
+          actor_id TEXT NOT NULL REFERENCES users(id),segment TEXT NOT NULL,segment_params TEXT NOT NULL DEFAULT '{}',
+          body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','prepared','sent')),
+          segment_size INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,prepared_at TEXT,
+          UNIQUE(business_id,id));
+        CREATE TABLE message_recipients(id TEXT PRIMARY KEY,draft_id TEXT NOT NULL,business_id TEXT NOT NULL,
+          card_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'selected',
+          FOREIGN KEY(business_id,card_id) REFERENCES cards(business_id,id),
+          FOREIGN KEY(business_id,draft_id) REFERENCES message_drafts(business_id,id),
+          UNIQUE(draft_id,card_id));
+        CREATE INDEX message_recipients_card ON message_recipients(business_id,card_id)
+        ''')
 
 
 def migrate(path, *, failpoint=None):

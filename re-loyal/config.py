@@ -22,8 +22,6 @@ class Config:
         self.legacy_mode = env.get('GOOGLE_WALLET_MODE', '').strip().lower()
         # Compatibilidad exclusiva de fixtures: el producto de desarrollo usa Google real.
         self.mode = (self.legacy_mode or 'demo') if self.environment == 'test' else 'real'
-        self.test_tools = env.get('LOYALTY_TEST_TOOLS', '0') == '1'
-        self.lan_business = False
         self.issuer = env.get('GOOGLE_WALLET_ISSUER_ID', '').strip()
         self.suffix = env.get('GOOGLE_WALLET_CLASS_SUFFIX', 'reloyal-demo').strip()
         path = Path(env.get('GOOGLE_WALLET_SERVICE_ACCOUNT_FILE') or
@@ -41,10 +39,6 @@ class Config:
         self.secret = env.get('SECRET_KEY') or (secrets.token_hex(32) if self.environment == 'test' else '')
         self.public_base = env.get('PUBLIC_BASE_URL', '').strip().rstrip('/')
         self.asset_base = env.get('PUBLIC_ASSET_BASE_URL', '').strip().rstrip('/')
-        self.push_enabled = env.get('PWA_PUSH_ENABLED', '0') == '1'
-        vapid = Path(env.get('PWA_VAPID_PRIVATE_KEY_FILE') or BASE_DIR / 'instance' / 'vapid-private.pem')
-        self.vapid_file = vapid if vapid.is_absolute() else BASE_DIR / vapid
-        self.vapid_subject = env.get('PWA_VAPID_SUBJECT', '').strip()
         database = Path(env.get('PLATFORM_DATABASE') or BASE_DIR / 'instance' / 'platform.sqlite3')
         self.database = database if database.is_absolute() else BASE_DIR / database
         self.secret_file = self.database.parent / 'session.key'
@@ -84,8 +78,6 @@ class Config:
         if self.environment == 'production':
             if not self.explicit_secret or len(self.secret) < 32:
                 raise ValueError('Producción requiere una SECRET_KEY estable de al menos 32 caracteres.')
-            if self.test_tools:
-                raise ValueError('Las herramientas de pruebas están bloqueadas en producción.')
             if not self.public_base.startswith('https://'):
                 raise ValueError('Producción requiere PUBLIC_BASE_URL HTTPS.')
         if self.mode == 'real':

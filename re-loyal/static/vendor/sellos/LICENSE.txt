@@ -1,0 +1,2 @@
+Iconos de Material Design Icons (Pictogrammers), licencia Apache 2.0.
+https://pictogrammers.com/library/mdi/  ·  Obtenidos mediante la API de Iconify.

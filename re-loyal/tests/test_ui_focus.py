@@ -32,45 +32,55 @@ def test_navigation_has_named_icons_and_one_place_for_sharing(platform):
     html=client.get('/business/').get_data(as_text=True)
     nav=html.split('<nav class="app-navigation"',1)[1].split('</nav>',1)[0]
     links=[attrs for tag,attrs in Elements('<nav'+nav+'</nav>').nodes if tag=='a']
-    primary=[a for a in links if 'aria-label' in a]
-    assert [a['aria-label'] for a in primary]==['Inicio','Programas','Escanear','Clientes']
-    assert all(a['title']==a['aria-label'] for a in primary)
-    assert [a['title'] for a in links[4:]]==['Actividad','Promociones','Mensajes','Avisos de la app','Compartir','Equipo','Conexión']
-    assert sum(a['href']=='/business/qr' for a in links)==1
-    assert 'nav-footnote' not in html
+    assert [a['aria-label'] for a in links]==['Inicio','Clientes','Escanear','Tarjeta','Mensajes','Negocio']
+    assert all(a['title']==a['aria-label'] for a in links)
+    assert 'nav-footnote' not in html and 'nav-extra' not in html
 
 
-def test_home_has_unique_aggregate_not_a_second_customer_list_or_editor(platform):
+def test_home_is_a_small_aggregate_not_a_second_customer_list_or_editor(platform):
     app,store,bid=platform;store.publish(bid)
-    cid,_=enroll(store,bid,name='Cliente no repetido')
+    cid,_=enroll(store,bid,name='Cliente cercano')
     with store.repo.transaction() as db:
         db.execute('UPDATE cards SET stamps=goal-1 WHERE id=?',(cid,))
     client=app.test_client();login(client)
-    html=client.get('/business/').get_data(as_text=True)
-    main=html.split('<main',1)[1].split('</main>',1)[0]
-    assert 'pulse-overview' in main and 'A un sello' in main
-    assert 'Cliente no repetido' not in main and 'Últimas incorporaciones' not in main
-    assert store.program(bid)['reward'] not in main
-    assert '/business/program' not in main and '/business/qr' not in main and '/business/scan' not in main
-    assert store.card(bid,cid)['stamps']==store.card(bid,cid)['goal']-1
+    main=client.get('/business/').get_data(as_text=True).split('<main',1)[1].split('</main>',1)[0]
+    assert 'stat-grid' in main and 'Sellos por día' in main and 'Cerca de su recompensa' in main
+    assert 'Falta 1 sello' in main
+    assert '<table' not in main and 'name="reward"' not in main
+    assert main.count('class="stat ')+main.count('class="stat"')==4
 
 
-def test_closed_cards_do_not_claim_zero_active_progress(platform):
-    app,store,bid=platform;store.publish(bid);cid,_=enroll(store,bid)
-    with store.repo.transaction() as db:db.execute('UPDATE cards SET stamps=goal,redeemed=1 WHERE id=?',(cid,))
-    client=app.test_client();login(client)
-    html=client.get('/business/').get_data(as_text=True)
-    assert 'Sin tarjetas activas' in html and 'Con ciclo cerrado' in html
+def test_pages_avoid_empty_image_sources_and_have_one_primary_title(platform):
+    app,_,_=platform;client=app.test_client();login(client)
+    assert 'src=""' not in client.get('/business/program').get_data(as_text=True)
+    scan=client.get('/business/scan').get_data(as_text=True)
+    assert '<h1 class="sr-only">Escanear tarjeta</h1>' in scan
+    for path in ('/business/','/business/customers','/business/messages','/business/settings'):
+        html=client.get(path).get_data(as_text=True)
+        assert html.count('<h1')==1, path
+
+
+def test_shared_links_describe_themselves(platform):
+    """La página que se comparte en WhatsApp debe describirse sola (vista previa del enlace)."""
+    import re
+    app,store,bid=platform;store.publish(bid)
+    client=app.test_client()
+    for path in ('/p/gol-dorado','/login'):
+        html=client.get(path).get_data(as_text=True)
+        description=re.search(r'<meta name="description" content="([^"]+)"',html)
+        assert description and description.group(1).strip(), path
+    description=re.search(r'<meta name="description" content="([^"]+)"',
+                          client.get('/p/gol-dorado').get_data(as_text=True)).group(1)
+    assert store.business(bid)['name'] in description
 
 
 def test_sections_do_not_repeat_other_destinations_or_future_channels(platform):
     app,_,_=platform;client=app.test_client();login(client)
-    for path in ('/business/program','/business/settings','/business/scan'):
+    for path in ('/business/settings','/business/scan','/business/customers'):
         main=client.get(path).get_data(as_text=True).split('<main',1)[1].split('</main>',1)[0]
         assert '/business/qr' not in main
-        assert 'WhatsApp' not in main and 'Apple Wallet' not in main
-    clients=client.get('/business/customers').get_data(as_text=True)
-    assert 'Mensajes anteriores' not in clients and 'WhatsApp futuro' not in clients
-    assert '/business/messages' in clients and 'Ayuda con los filtros' in clients
+        assert 'Apple Wallet' not in main
     settings=client.get('/business/settings').get_data(as_text=True)
-    assert 'Como una app' not in settings and 'No hay bajas de pases' not in settings
+    assert 'WhatsApp' not in settings and 'Promociones' not in settings
+    messages=client.get('/business/messages').get_data(as_text=True)
+    assert 'todavía no está conectado' in messages   # el canal futuro se declara sin simular envíos

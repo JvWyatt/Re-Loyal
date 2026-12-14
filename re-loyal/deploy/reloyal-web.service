@@ -1,0 +1,18 @@
+[Unit]
+Description=RE-LOYAL web
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=reloyal
+WorkingDirectory=/opt/reloyal/re-loyal
+EnvironmentFile=/etc/reloyal/env
+ExecStartPre=/opt/reloyal/re-loyal/.venv/bin/python app.py --migrate
+ExecStart=/opt/reloyal/re-loyal/.venv/bin/gunicorn --workers 2 --threads 4 --bind 127.0.0.1:8000 --access-logfile - wsgi:app
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

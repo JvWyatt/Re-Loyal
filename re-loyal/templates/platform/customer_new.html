@@ -1,0 +1,10 @@
+{% extends 'platform/base.html' %}{% block content %}
+<div class="heading"><h1>Nuevo cliente</h1><a class="button secondary" href="{{ url_for('business.customers') }}">Cancelar</a></div>
+<section class="panel narrow"><form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Nombre<input name="name" required maxlength="80" autocomplete="off" autofocus></label>
+  <label>Teléfono<input name="phone" type="tel" required maxlength="25" placeholder="+54 11 1234 5678" autocomplete="off"></label>
+  <label>Correo electrónico (opcional)<input name="email" type="email" maxlength="254" autocomplete="off"></label>
+  <label>Fecha de nacimiento<input name="birth_date" type="date" required min="1900-01-01" max="{{ today }}"></label>
+  <div class="form-actions"><button>Registrar cliente</button></div>
+</form><p class="hint">El cliente guardará su tarjeta con su teléfono y fecha de nacimiento, o escaneando el QR del programa.</p></section>
+{% endblock %}

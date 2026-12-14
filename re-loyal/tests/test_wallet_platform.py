@@ -82,7 +82,7 @@ def setup(tmp_path, real_config):
     store.seed()
     bid = store.business(slug='gol-dorado')['id']
     store.publish(bid)
-    cid, _ = store.enroll(bid, {'name':'Alex','phone':'123456789','consent':'yes'})
+    cid, _ = store.enroll(bid, {'name':'Alex','phone':'123456789','consent':'yes', 'birth_date': '1990-05-17'})
     with store.repo.transaction() as db:
         actor = db.execute('SELECT id FROM users WHERE business_id=?',(bid,)).fetchone()[0]
     return store, WalletSync(store), bid, cid, actor
@@ -99,7 +99,7 @@ def test_create_stamp_patch_and_has_users(setup, transport):
     assert sync.sync(bid,cid)
     after = store.card(bid,cid)
     assert after['object_id']==oid and after['has_users'] and after['wallet_state']=='ready'
-    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']=={'int':6}
+    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']=={'string':'1/7','int':None}
     assert transport.resources['loyaltyObject/'+oid]['secondaryLoyaltyPoints'] is None
     assert sum(method=='POST' and resource=='loyaltyObject' for method,resource,_ in transport.calls)==1
     assert sum(method=='PATCH' and resource.startswith('loyaltyObject/') for method,resource,_ in transport.calls)==1
@@ -119,12 +119,12 @@ def test_global_program_patch_preserves_object(setup,transport):
     assert sync.sync(bid,cid)
     oid=store.card(bid,cid)['object_id']
     store.movement(bid,cid,'stamp',actor)
-    p=store.program(bid);p['name']='Nuevo nombre';store.save_program(bid,p);store.publish(bid)
+    p=store.program(bid);p['reward']='Café gratis';store.save_program(bid,p);store.publish(bid)
     assert sync.sync(bid,cid)
     assert store.card(bid,cid)['object_id']==oid
-    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==6
+    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['string']=='1/7'
     class_id=transport.resources['loyaltyObject/'+oid]['classId']
-    assert transport.resources['loyaltyClass/'+class_id]['programName']=='Nuevo nombre'
+    assert transport.resources['loyaltyClass/'+class_id]['programName']=='Café gratis'
     assert sum(m=='POST' and r=='loyaltyClass' for m,r,_ in transport.calls)==1
 
 
@@ -163,8 +163,23 @@ def test_simple_design_removes_banner_and_keeps_recovery_link(setup,transport):
     assert sync.sync(bid,cid)
     oid=store.card(bid,cid)['object_id']
     body=transport.resources['loyaltyObject/'+oid]
-    assert body['heroImage'] is None
+    # La cartilla usa el dominio público de recursos aunque la URL de la tarjeta sea local.
+    assert body['heroImage']['sourceUri']['uri'].startswith('https://assets.example.test/art/terms/')
     assert body['linksModuleData']['uris'][0]['uri']=='http://192.168.1.20:5000/p/gol-dorado'
+
+
+def test_card_id_only_appears_under_the_qr(setup,transport):
+    store,sync,bid,cid,_=setup
+    assert sync.sync(bid,cid)
+    card=store.card(bid,cid)
+    body=transport.resources['loyaltyObject/'+card['object_id']]
+    # El texto bajo el QR es exactamente lo codificado (para escribirlo a mano); no es un campo aparte.
+    assert body['barcode']['value']==cid and body['accountId']==cid
+    assert body['barcode']['alternateText']==body['barcode']['value']==cid
+    rows=transport.resources['loyaltyClass/'+card['class_id'] if 'class_id' in card else next(k for k in transport.resources if k.startswith('loyaltyClass/'))]['classTemplateInfo']['cardTemplateOverride']['cardRowTemplateInfos']
+    paths=str(rows)
+    assert 'accountId' not in paths and 'accountName' in paths and 'loyaltyPoints.balance' in paths
+    assert 'accountIdLabel' not in transport.resources[next(k for k in transport.resources if k.startswith('loyaltyClass/'))]
 
 
 def test_customer_rename_keeps_identity(setup,transport):

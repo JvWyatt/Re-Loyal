@@ -1,0 +1,28 @@
+{% extends 'platform/base.html' %}{% block content %}
+{% from 'platform/components.html' import icon %}
+<div class="heading"><div><span class="eyebrow">Comunicación</span><h1>Mensajes</h1></div></div>
+<section class="panel">
+  <h2>1 · ¿A quién?</h2>
+  <nav class="segment-tabs" aria-label="Segmento de clientes">{% for key,label in segments.items() %}<a href="{{ url_for('business.messages',segment=key) }}" {% if key==segment %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  {% if choices %}<nav class="chips" aria-label="Periodo">{% for value,label in choices %}<a href="{{ url_for('business.messages',segment=segment,option=value) }}" {% if value==option %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>{% endif %}
+  <p class="hint">El segmento propone clientes; tú decides a quién enviar.</p>
+</section>
+<form method="post" id="message-form" data-messages>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="segment" value="{{ segment }}"><input type="hidden" name="option" value="{{ option if option is not none }}">
+  <section class="panel">
+    <div class="selection-bar"><h2>2 · Destinatarios</h2><div aria-live="polite"><strong data-count>{{ members|length }}</strong> de {{ members|length }} seleccionados</div></div>
+    {% if members %}<div class="selection-actions"><button type="button" class="quiet" data-select="all">Seleccionar todos</button><button type="button" class="quiet" data-select="none">Quitar todos</button></div>
+    <div class="recipient-list">{% for m in members %}<label class="recipient"><input type="checkbox" name="cards" value="{{ m.id }}" checked data-recipient><span class="avatar" aria-hidden="true">{{ m.name[:1]|upper }}</span><span><strong>{{ m.name }}</strong><small>+{{ m.phone }}</small></span>{% if m.reason %}<span class="badge">{{ m.reason }}</span>{% endif %}</label>{% endfor %}</div>
+    {% else %}<div class="empty-state"><p>Ningún cliente cumple este criterio ahora.{% if segment=='birthday' %} Los cumpleaños se registran al dar de alta a los clientes.{% endif %}</p></div>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>3 · Mensaje</h2>
+    <label class="sr-only" for="body">Mensaje</label><textarea id="body" name="body" maxlength="{{ max_body }}" rows="4" required placeholder="Escribe tu mensaje…" data-body></textarea>
+    <p class="hint"><span data-chars>0</span> / {{ max_body }}</p>
+    <div class="form-actions"><button data-send {{ 'disabled' if not members }}>{{ icon('megaphone') }} Enviar</button></div>
+    <p class="hint">El envío por WhatsApp todavía no está conectado: al pulsar Enviar, el mensaje queda preparado y no se envía nada.</p>
+  </section>
+</form>
+{% if history %}<section class="panel"><h2>Preparados</h2>
+{% for h in history %}<div class="list-row"><span><strong>{{ h.segment_label }}</strong><small>{{ h.body|truncate(70) }}</small></span><span class="row-end"><span class="badge">{{ h.recipients }} de {{ h.segment_size }}</span><small>{{ h.created_at[:10] }} · {{ 'No enviado' if h.status!='sent' else 'Enviado' }}</small></span></div>{% endfor %}</section>{% endif %}
+{% endblock %}

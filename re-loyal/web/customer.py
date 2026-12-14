@@ -27,7 +27,16 @@ def create_customer_blueprint(store, sync):
         return business, program
 
     def current_card(business):
-        return store.card(business['id'], session.get('card:' + business['id']))
+        """Tarjeta de esta sesión; sin sesión (o ya borrada) el cliente vuelve al alta."""
+        cid = session.get('card:' + business['id'])
+        if not cid:
+            return None
+        try:
+            return store.card(business['id'], cid)
+        except PlatformError:
+            session.pop('card:' + business['id'], None)
+            session.pop('recovery:' + business['id'], None)
+            return None
 
     def attempt_sync(bid, cid):
         try:
@@ -41,12 +50,16 @@ def create_customer_blueprint(store, sync):
         key = 'card:' + b['id']
         discard_stale_access(b['id'])
         if request.method == 'POST':
-            store.limit('enroll:' + (request.remote_addr or ''), 30)
+            # Solo el alta fallida consume cuota: un registro legítimo no bloquea a los demás de la IP.
+            attempt = 'enroll:' + (request.remote_addr or '')
+            store.check_limit(attempt, 100)
             try:
                 cid, recovery = store.enroll(b['id'], request.form, session.get(key))
             except PlatformError as error:
+                store.fail(attempt)
                 return render_template('platform/enroll.html', business=b, program=p, slug=slug,
                                        existing=False, values=request.form, error=str(error)), 409 if isinstance(error, EnrollmentConflict) else 400
+            store.clear_limit(attempt)
             session[key] = cid
             if recovery:
                 session['recovery:' + b['id']] = recovery
@@ -59,9 +72,17 @@ def create_customer_blueprint(store, sync):
     def recover(slug):
         b, p = context(slug)
         if request.method == 'POST':
-            store.limit('recover:' + (request.remote_addr or ''), 10)
-            session['card:' + b['id']] = store.recover(b['id'], request.form.get('phone', ''),
-                                                      request.form.get('recovery_code', ''))
+            # Solo los intentos fallidos cuentan: un acierto no bloquea al resto de la red.
+            attempt = 'recover:' + (request.remote_addr or '')
+            store.check_limit(attempt, 10)
+            try:
+                cid = store.recover(b['id'], request.form.get('phone', ''),
+                                    request.form.get('birth_date', ''), request.form.get('recovery_code', ''))
+            except PlatformError:
+                store.fail(attempt)
+                raise
+            store.clear_limit(attempt)
+            session['card:' + b['id']] = cid
             return redirect(url_for('customer.card', slug=slug), 303)
         return render_template('platform/recover.html', slug=slug, program=p)
 
@@ -72,6 +93,8 @@ def create_customer_blueprint(store, sync):
             flash('Tu tarjeta anterior fue eliminada del local. Puedes registrarte de nuevo.')
             return redirect(url_for('customer.enroll', slug=slug))
         c = current_card(b)
+        if c is None:
+            return redirect(url_for('customer.enroll', slug=slug))
         p = store.card_program(b['id'], c['id'], c)
         rewards = [reward for reward in store.earned_rewards(b['id'], c['id'])
                    if reward['status'] == 'pending']
@@ -84,12 +107,20 @@ def create_customer_blueprint(store, sync):
                                stamp_preview=lambda balance, logo=None: url_for('customer.stamp_art', slug=slug, balance=balance),
                                recovery=session.get('recovery:' + b['id']))
 
+    @bp.get('/apple.pkpass')
+    def apple_pass(slug):
+        """Emisión de Apple Wallet: deshabilitada hasta contar con las credenciales de Apple."""
+        context(slug)
+        return {'ok': False, 'reason': 'Apple Wallet todavía no está disponible.'}, 503
+
     @bp.get('/rewards')
     def rewards(slug):
         b, p = context(slug)
         if discard_stale_access(b['id']):
             return redirect(url_for('customer.enroll', slug=slug))
         c = current_card(b)
+        if c is None:
+            return redirect(url_for('customer.enroll', slug=slug))
         p = store.card_program(b['id'], c['id'], c)
         return render_template('platform/rewards.html', business=b, program=p, card=c, slug=slug,
                                rewards=store.earned_rewards(b['id'], c['id']))
@@ -99,68 +130,49 @@ def create_customer_blueprint(store, sync):
         b, _ = context(slug)
         store.limit('wallet:' + (request.remote_addr or ''), 20)
         c = current_card(b)
+        if c is None:
+            return redirect(url_for('customer.enroll', slug=slug), 303)
         attempt_sync(b['id'], c['id'])
         return redirect(url_for('customer.card', slug=slug), 303)
 
     @bp.get('/art/stamps/<int:balance>.png')
     def stamp_art(slug, balance):
-        from services.card_art import render_progress_art
+        from services.card_art import cached_progress_art
         b, _ = context(slug)
         if not session.get('card:' + b['id']):
             abort(404)
         c = current_card(b)
         p = store.card_program(b['id'], c['id'], c)
-        if not p.get('stamps_enabled', True) or balance != c['stamps'] or not 0 <= balance <= c['goal']:
+        if balance != c['stamps'] or not 0 <= balance <= c['goal']:
             abort(404)
-        image = render_progress_art(p, balance, current_app.extensions['assets'], current_app.extensions['uploads'])
+        image = cached_progress_art(p, balance, current_app.extensions['assets'], current_app.extensions['uploads'])
         return current_app.response_class(image, mimetype='image/png', headers={'Cache-Control': 'private, max-age=300'})
 
     @bp.get('/card.png')
     def download(slug):
         b, _ = context(slug)
         c = current_card(b)
+        if c is None:
+            return redirect(url_for('customer.enroll', slug=slug))
         p = store.card_program(b['id'], c['id'], c)
         image = render_card(p, c['stamps'], current_app.extensions['assets'], current_app.extensions['uploads'], c)
         return current_app.response_class(image, mimetype='image/png',
                                          headers={'Content-Disposition': 'attachment; filename=mi-tarjeta.png'})
 
-    @bp.post('/push/subscribe')
-    def push_subscribe(slug):
-        b, _ = context(slug)
-        store.limit('push:' + (request.remote_addr or ''), 30)
-        c = current_card(b)
-        from services.push import PushCampaigns, readiness
-        status = readiness(store.config)
-        if not status['ready']:
-            return {'ok': False, 'reason': status['reason']}, 400
-        try:
-            PushCampaigns(store).subscribe(b['id'], c['id'], request.form.get('subscription', ''))
-        except PlatformError as error:
-            return {'ok': False, 'reason': str(error)}, 400
-        return {'ok': True}, {'Cache-Control': 'no-store'}
-
-    @bp.post('/push/unsubscribe')
-    def push_unsubscribe(slug):
-        b, _ = context(slug)
-        store.limit('push:' + (request.remote_addr or ''), 30)
-        c = current_card(b)
-        from services.push import PushCampaigns
-        try:
-            PushCampaigns(store).unsubscribe(b['id'], c['id'], request.form.get('endpoint', ''))
-        except PlatformError as error:
-            return {'ok': False, 'reason': str(error)}, 400
-        return {'ok': True}, {'Cache-Control': 'no-store'}
-
     @bp.route('/profile', methods=['GET', 'POST'])
     def profile(slug):
         b, p = context(slug)
         c = current_card(b)
+        if c is None:
+            return redirect(url_for('customer.enroll', slug=slug))
         if request.method == 'POST':
+            store.limit('profile:' + (request.remote_addr or ''), 30)
             data = request.form.to_dict()
             data['actor_id'] = 'self:' + c['id']
             store.update_customer(b['id'], c['id'], data)
             attempt_sync(b['id'], c['id'])
             return redirect(url_for('customer.card', slug=slug), 303)
-        return render_template('platform/profile.html', program=p, card=c, slug=slug)
+        return render_template('platform/profile.html', program=p, card=c, slug=slug,
+                               recovery=session.get('recovery:' + b['id']))
 
     return bp

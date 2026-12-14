@@ -46,3 +46,22 @@ def mock_session(monkeypatch, statuses, object_data=None, class_status='APPROVED
     monkeypatch.setattr('services.google_wallet.AuthorizedSession', lambda credentials, **kwargs: session)
     session.__enter__.return_value = session
     return session
+
+
+def add_stamps(store, bid, cid, actor_id, count):
+    """Atajo de pruebas: acumula sellos sin esperar un día por sello (se registran como prueba)."""
+    from datetime import date, timedelta
+    from uuid import uuid4
+    from services.loyalty_programs import LoyaltyPrograms
+    with store.repo.transaction() as db:
+        card = store._card(db, bid, cid)
+        for index in range(count):
+            day = (date.today() - timedelta(days=index + 1)).isoformat()
+            db.execute('INSERT INTO movements VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                       (uuid4().hex, bid, cid, 'stamp', day, actor_id, day + 'T12:00:00+00:00',
+                        1, card['cycle'], 1, uuid4().hex))
+        db.execute('''UPDATE cards SET stamps=stamps+?,version=version+1,wallet_state=?,next_attempt=0
+            WHERE business_id=? AND id=?''', (count, 'pending' if store.config.mode == 'real' else 'disabled', bid, cid))
+        LoyaltyPrograms(store).reward(db, store._card(db, bid, cid))
+        store.event(db, bid, cid, 'stamp')
+        store.queue_card(db, bid, cid)

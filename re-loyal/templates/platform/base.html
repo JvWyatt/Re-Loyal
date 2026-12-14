@@ -7,6 +7,7 @@
   <meta name="business-context" content="{{ managed_business.id if managed_business else '' }}">
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}RE-LOYAL · Fidelización{% endblock %}</title>
+  <meta name="description" content="{% block description %}RE-LOYAL: programa de fidelización con tarjeta, sellos y recompensas.{% endblock %}">
   <link rel="icon" type="image/png" href="{{ url_for('static',filename='images/RL.png') }}">
   <meta name="theme-color" content="#153f35">
   <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
@@ -24,13 +25,12 @@
       <a class="brand" href="/"><img class="platform-logo" src="{{ url_for('static',filename='images/RL.png') }}" alt="" width="44" height="44"><span>RE-LOYAL</span></a>
     </div>
     {% if management %}
-    {% if managed_business %}<div class="header-business"><span>{{ managed_business.name }}</span></div>{% endif %}
-    <button type="button" class="account-toggle {{ 'business-avatar' if managed_business else 'secondary' }}" data-menu-open aria-controls="navigation-menu" aria-expanded="false" aria-label="{{ 'Perfil de ' ~ managed_business.name if managed_business else 'Perfil de administrador' }}" title="Perfil">{% if managed_business %}<img src="{{ managed_business.logo }}" alt="" width="44" height="44">{% else %}{{ icon('account') }}{% endif %}</button>
+    <button type="button" class="account-toggle {{ 'identity-chip business-avatar' if managed_business else 'secondary icon-button' }}" data-menu-open aria-controls="navigation-menu" aria-expanded="false" aria-label="{{ 'Perfil de ' ~ managed_business.name if managed_business else ('Perfil de administración' if user.role=='admin' else 'Tu perfil') }}" title="Perfil">{% if managed_business %}<img src="{{ managed_business.logo }}" alt="" width="36" height="36"><span class="identity-name">{{ managed_business.name }}</span>{{ icon('chevron-down') }}{% else %}{{ icon('account') }}{% endif %}</button>
     {% endif %}
   </header>
   {% if management and navigation %}
   <nav class="app-navigation" aria-label="Navegación principal" data-kind="{{ navigation.kind }}">
-    <button type="button" class="nav-collapse" data-nav-collapse aria-label="Contraer o expandir el menú" aria-pressed="false" title="Contraer menú">{{ icon('panel') }}<span class="nav-label">Contraer</span></button>
+    <button type="button" class="nav-collapse icon-button" data-nav-collapse aria-label="Contraer menú" aria-pressed="false" title="Contraer menú">{{ icon('chevron-left') }}</button>
     {% for item in navigation.primary %}<a href="{{ item.href }}" class="{{ 'scan-destination' if item.key=='scan' }}" aria-label="{{ item.label }}" title="{{ item.label }}" {% if item.current %}aria-current="page"{% endif %}>{{ icon(item.icon) }}<span class="nav-label">{{ item.label }}</span></a>{% endfor %}
     {% if navigation.more %}
     <button type="button" class="nav-more" data-sheet-open="more-sheet" aria-haspopup="dialog" aria-label="Más opciones" {% if navigation.more_current %}aria-current="page"{% endif %}>{{ icon('more') }}<span class="nav-label">Más</span></button>
@@ -41,8 +41,7 @@
     <div class="sheet-grip" aria-hidden="true"></div>
     <div class="heading"><h2 id="menu-title">Perfil</h2><button type="button" class="quiet icon-action" data-menu-close aria-label="Cerrar perfil" title="Cerrar">{{ icon('close') }}</button></div>
     {% if managed_business %}<div class="business-identity"><img src="{{ managed_business.logo }}" alt="" width="44" height="44"><strong>{{ managed_business.name }}</strong></div>{% endif %}
-    <p class="hint">{{ user.email }}{% if navigation.kind=='staff' %} · Empleado{% endif %}</p>
-    {% if managed_business and navigation.kind=='owner' %}<a class="list-row" href="/business/settings">{{ icon('settings') }} Conexión e instalación {{ icon('arrow') }}</a>{% endif %}
+    <p class="hint">{{ user.email }}</p>
     <label class="theme-choice">Tema<select data-theme-select><option value="auto">Automático</option><option value="light">Claro</option><option value="dark">Oscuro</option></select></label>
     <div class="menu-account"><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf_raw }}"><button class="quiet">Cerrar sesión</button></form></div>
   </dialog>
@@ -57,11 +56,11 @@
   <main id="main">
     <div class="network-banner warning" data-network-status role="status" hidden>Sin conexión. Puedes consultar esta pantalla, pero necesitas internet para registrar operaciones. No se guardan operaciones offline.</div>
     {% if admin_managing %}<div class="support-context"><span>Administrando <strong>{{ managed_business.name }}</strong> · Cuenta de administrador</span><a href="/admin/">Volver a locales →</a></div>{% endif %}
-    {% if mode=='demo' or test_tools %}<div class="environment">{{ 'Pruebas locales · sin emisión Wallet' if mode=='demo' else 'Herramientas de pruebas habilitadas · Wallet REAL' }}</div>{% endif %}
+    {% if mode=="demo" %}<div class="environment">Modo de demostración · sin emisión a Google Wallet</div>{% endif %}
     {% for message in get_flashed_messages() %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
     {% block content %}{% endblock %}
     <footer>Versión {{ build }}</footer>
   </main>
-  {% if not management and card and slug and navigation %}<nav class="customer-navigation" aria-label="Tu tarjeta">{% for item in navigation.primary %}<a href="{{ item.href }}" {% if item.current %}aria-current="page"{% endif %}>{{ icon(item.icon) }}<span class="nav-label">{{ item.label }}</span></a>{% endfor %}<button type="button" class="quiet" data-install hidden>{{ icon('download') }}<span class="nav-label">Instalar</span></button></nav>{% endif %}
+  {% if not management and card and slug and navigation %}<nav class="customer-navigation" aria-label="Tu tarjeta">{% for item in navigation.primary %}<a href="{{ item.href }}" {% if item.current %}aria-current="page"{% endif %}>{{ icon(item.icon) }}<span class="nav-label">{{ item.label }}</span></a>{% endfor %}</nav>{% endif %}
 </body>
 </html>

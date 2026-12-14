@@ -1,9 +1,13 @@
 {% extends 'platform/base.html' %}{% block content %}
-<div class="heading"><h1>Conexión</h1></div>
-<section class="panel connection-panel"><div class="heading"><h2>Google Wallet</h2><span class="badge">{{ 'Prueba aislada' if mode!='real' else ('Programa sincronizado' if wallet.class_id and wallet.wallet_revision==wallet.revision else 'Pendiente') }}</span></div>
+{% from 'platform/components.html' import icon %}
+<div class="heading"><div><span class="eyebrow">Tu negocio</span><h1>{{ business.name }}</h1></div></div>
+<section class="panel"><h2>Programa para clientes</h2>
+  <p class="hint">Enlace público para registrarse y guardar la tarjeta.</p>
+  <div class="copy-row"><input readonly value="{{ share_url }}" aria-label="Enlace del programa" data-copy-source><button type="button" class="secondary" data-copy>Copiar</button></div>
+</section>
+<section class="panel connection-panel"><div class="heading"><h2>Google Wallet</h2><span class="badge">{{ 'Sincronizado' if wallet.class_id and wallet.wallet_revision==wallet.revision else 'Pendiente' }}</span></div>
 {% if wallet.wallet_error %}<p class="warning">{{ wallet.wallet_error }}</p>{% endif %}
-{% if not public_art %}<p class="warning">Publicación de imágenes pendiente: falta conectar el dominio HTTPS.</p>{% endif %}
-<details><summary>Actualizaciones</summary><p class="hint">Versión publicada {{ wallet.revision }} · sincronizada {{ wallet.wallet_revision }}.</p>{% if mode=='real' %}<form method="post" action="{{ url_for('business.retry_wallet') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Actualizar pendientes</button></form>{% endif %}</details></section>
-<details class="panel"><summary>Instalar RE-LOYAL</summary><button type="button" class="secondary" data-install hidden>Instalar aplicación</button><p class="hint">Android: menú del navegador → Instalar. iPhone: Compartir → Añadir a pantalla de inicio. Requiere HTTPS o localhost.</p></details>
-{% if revocations %}<details class="panel"><summary>Bajas de tarjetas ({{ revocations|length }})</summary>{% for job in revocations %}<div class="list-row"><span>{{ 'Confirmada por Google' if job.status=='done' else 'Pendiente' }}<small>{{ job.created_at[:10] }}</small></span>{% if job.error %}<small>{{ job.error }}</small>{% endif %}</div>{% endfor %}</details>{% endif %}
+{% if mode=='real' %}<form method="post" action="{{ url_for('business.retry_wallet') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Actualizar pendientes</button></form>{% endif %}</section>
+<details class="panel"><summary>Instalar la aplicación</summary><button type="button" class="secondary" data-install hidden>Instalar</button><p class="hint">Android: menú del navegador → Instalar. iPhone: Compartir → Añadir a pantalla de inicio.</p></details>
+{% if revocations %}<details class="panel"><summary>Tarjetas dadas de baja ({{ revocations|length }})</summary>{% for job in revocations %}<div class="list-row"><span>{{ 'Confirmada por Google' if job.status=='done' else 'Pendiente' }}<small>{{ job.created_at[:10] }}</small></span></div>{% endfor %}</details>{% endif %}
 {% endblock %}

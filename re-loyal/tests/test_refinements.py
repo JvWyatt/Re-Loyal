@@ -11,59 +11,12 @@ from tests.test_platform import platform, actor, enroll, login, post
 from tests.test_wallet_platform import transport, setup
 
 
-def test_custom_stamps_cycle_and_history(platform):
-    app,store,bid=platform;store.publish(bid);cid,_=enroll(store,bid);aid=actor(store,bid)
-    with pytest.raises(PlatformError):store.movement(bid,cid,'stamp',aid,quantity=6,test=True)
-    store.config.test_tools=True
-    store.movement(bid,cid,'stamp',aid,quantity=6,test=True,operation_key='a')
-    store.movement(bid,cid,'stamp',aid,quantity=6,test=True,operation_key='a')
-    assert store.card(bid,cid)['stamps']==6 and len(store.history(bid,cid))==1
-    with pytest.raises(PlatformError):store.movement(bid,cid,'stamp',aid,quantity=2,test=True)
-    store.movement(bid,cid,'stamp',aid,quantity=1,test=True,operation_key='b')
-    assert store.card(bid,cid)['stamps']==7
-    with pytest.raises(PlatformError):store.next_test_cycle(bid,cid,aid,1)
-    store.movement(bid,cid,'redeem',aid,operation_key='reward')
-    store.next_test_cycle(bid,cid,aid,1)
-    with pytest.raises(PlatformError):store.next_test_cycle(bid,cid,aid,1)
-    card=store.card(bid,cid)
-    assert card['cycle']==2 and card['stamps']==0 and not card['redeemed']
-    assert len(store.history(bid,cid))==3 and store.totals(bid)=={'stamps':7,'rewards':1}
-    store.movement(bid,cid,'stamp',aid)  # Sigue funcionando el uso normal en el siguiente ciclo.
-    assert store.card(bid,cid)['stamps']==1
 
 
-@pytest.mark.parametrize('quantity', ['0','-1','1.5','31','100',True,'garbage'])
-def test_invalid_quantities_never_change_card(platform,quantity):
-    _,store,bid=platform;store.publish(bid);cid,_=enroll(store,bid);store.config.test_tools=True
-    with pytest.raises(PlatformError):store.movement(bid,cid,'stamp',actor(store,bid),quantity=quantity,test=True)
-    assert store.card(bid,cid)['stamps']==0
 
 
-def test_test_tools_cannot_bypass_auth_or_confirmation(platform):
-    app,store,bid=platform;store.publish(bid);cid,_=enroll(store,bid)
-    business=app.test_client();login(business)
-    assert post(business,f'/business/customers/{cid}/stamp',{'quantity':'7','test':'yes','confirm_test':'yes'}).status_code==400
-    store.config.test_tools=True
-    assert post(business,f'/business/customers/{cid}/stamp',{'quantity':'7','test':'yes'}).status_code==400
-    response=post(business,f'/business/customers/{cid}/stamp',{'quantity':'7','test':'yes','confirm_test':'yes','operation_key':'http1'})
-    assert response.status_code==303 and store.card(bid,cid)['stamps']==7
 
 
-def test_custom_stamps_sync_same_object(setup,transport):
-    store,sync,bid,cid,aid=setup;store.config.test_tools=True
-    assert sync.sync(bid,cid)
-    oid=store.card(bid,cid)['object_id']
-    store.movement(bid,cid,'stamp',aid,quantity=7,test=True)
-    assert sync.sync(bid,cid)
-    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==0
-    assert transport.resources['loyaltyObject/'+oid]['secondaryLoyaltyPoints'] is None
-    assert store.card(bid,cid)['pending_rewards']==1
-    store.movement(bid,cid,'redeem',aid)
-    store.next_test_cycle(bid,cid,aid,1)
-    assert sync.sync(bid,cid)
-    assert store.card(bid,cid)['object_id']==oid
-    assert transport.resources['loyaltyObject/'+oid]['loyaltyPoints']['balance']['int']==7
-    assert sum(m=='POST' and r=='loyaltyObject' for m,r,_ in transport.calls)==1
 
 
 def test_migration_v1_keeps_history_and_ids(tmp_path):

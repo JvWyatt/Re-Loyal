@@ -1,12 +1,21 @@
 {% extends 'platform/base.html' %}{% block content %}
 {% from 'platform/components.html' import icon %}
-<div class="heading"><div><span class="eyebrow">{{ business.name }}</span><h1>El pulso de tu comunidad.</h1></div></div>
-{% if pulse.total %}
-<section class="pulse-overview" aria-labelledby="pulse-title">
-  <div class="pulse-visual"><div class="pulse-ring" style="--progress:{{ pulse.progress }}%" role="img" aria-label="{{ 'Avance medio de las tarjetas activas: ' ~ pulse.progress ~ ' por ciento' if pulse.active else 'Sin tarjetas activas' }}"><div><strong>{{ pulse.progress if pulse.active else '—' }}{% if pulse.active %}<span>%</span>{% endif %}</strong><small>avance medio</small></div></div><p>{{ pulse.active }} {{ 'tarjeta activa' if pulse.active==1 else 'tarjetas activas' }}</p></div>
-  <div class="pulse-story"><span class="eyebrow">PRÓXIMAS RECOMPENSAS</span><h2 id="pulse-title">{% if pulse.ready %}Momento de recompensar.{% elif pulse.near %}La próxima visita cuenta.{% elif pulse.active %}Cada visita acerca la siguiente.{% else %}Un ciclo completo.{% endif %}</h2>
-    <div class="pulse-milestones"><div>{{ icon('scan') }}<strong>{{ pulse.near }}</strong><span>A un sello</span></div><div>{{ icon('gift') }}<strong>{{ pulse.ready }}</strong><span>Listas para canjear</span></div><div>{{ icon('card') }}<strong>{{ pulse.completed }}</strong><span>Con ciclo cerrado</span></div></div>
-  </div>
+<div class="heading"><div><span class="eyebrow">{{ business.name }}</span><h1>Inicio</h1></div><a class="button" href="{{ url_for('business.scan') }}">{{ icon('scan') }} Escanear</a></div>
+{% if stats.customers %}
+<section class="stat-grid" aria-label="Resumen del programa">
+  <div class="stat"><span class="stat-icon">{{ icon('people') }}</span><strong>{{ stats.customers }}</strong><span>Clientes</span><small>{{ stats.new30 }} nuevos en 30 días</small></div>
+  <div class="stat"><span class="stat-icon">{{ icon('check') }}</span><strong>{{ stats.stamps7 }}</strong><span>Sellos esta semana</span><small>{{ stats.stamps30 }} en 30 días</small></div>
+  <div class="stat"><span class="stat-icon">{{ icon('card') }}</span><strong>{{ stats.active30 }}</strong><span>Tarjetas activas</span><small>con visita en 30 días</small></div>
+  <div class="stat {{ 'is-highlight' if stats.ready }}"><span class="stat-icon">{{ icon('gift') }}</span><strong>{{ stats.ready }}</strong><span>Por entregar</span><small>{{ stats.redeemed }} entregadas en total</small></div>
 </section>
-{% else %}<section class="panel empty-state"><div class="pulse-empty" aria-hidden="true">{{ icon('people') }}</div><h2>Tu comunidad está por empezar.</h2><p>Aquí verás cómo avanzan tus clientes hacia su próxima recompensa.</p></section>{% endif %}
+<section class="panel"><div class="heading"><h2>Sellos por día</h2><span class="hint">Últimos 14 días</span></div>
+  <div class="bars" role="img" aria-label="Sellos entregados cada día durante los últimos 14 días: {{ stats.series|map(attribute='n')|join(', ') }}">
+  {% for d in stats.series %}<div class="bar-col"><span class="bar-value">{{ d.n if d.n }}</span><div class="bar" style="height:{{ (d.n*100/stats.peak)|round|int if d.n else 3 }}%"></div><small>{{ d.day[8:] }}</small></div>{% endfor %}
+  </div></section>
+<section class="panel"><div class="heading"><h2>Cerca de su recompensa</h2><a class="quiet-link" href="{{ url_for('business.messages',segment='near') }}">Escribirles {{ icon('arrow') }}</a></div>
+  {% for c in stats.near %}<a class="list-row row-link" href="{{ url_for('business.customer_detail',cid=c.id) }}"><span><strong>{{ c.name }}</strong><small>{{ 'Falta 1 sello' if c.goal-c.stamps==1 else 'Faltan ' ~ (c.goal-c.stamps) ~ ' sellos' }}</small></span><progress max="{{ c.goal }}" value="{{ c.stamps }}" aria-label="{{ c.stamps }} de {{ c.goal }}"></progress></a>
+  {% else %}<p class="hint">Aún nadie está a punto de completar su tarjeta.</p>{% endfor %}</section>
+{% else %}
+<section class="panel empty-state"><div class="pulse-empty" aria-hidden="true">{{ icon('people') }}</div><h2>Tu programa está listo</h2><p>Comparte el QR del programa o registra a tu primer cliente.</p><div class="actions"><a class="button" href="{{ url_for('business.new_customer') }}">{{ icon('plus') }} Registrar cliente</a><a class="button secondary" href="{{ url_for('business.qr') }}">{{ icon('share') }} Compartir programa</a></div></section>
+{% endif %}
 {% endblock %}

@@ -1,6 +1,7 @@
 """Composición y políticas del único producto activo."""
 import json
 import re
+from datetime import date
 import sqlite3
 import time
 from functools import wraps
@@ -8,14 +9,13 @@ from pathlib import Path
 
 from flask import abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
-from domain.program import ASSETS, PlatformError, contrast_color
-from services.card_art import render_card
+from domain.program import ASSETS, MAX_REWARD, MAX_STAMP_ICONS, SAMPLE_CODE, PlatformError, contrast_color, progress_field, progress_style
+from services.card_art import cached_progress_art, render_card
 from services.google_wallet import WalletError
 from services.platform_service import PlatformService
 from services.wallet_sync import WalletSync
 from services.wallet_design import preview as wallet_preview
 from services.card_service import qr_data
-from services.push import readiness as push_readiness
 from web.navigation import build as build_navigation
 from web.security import FormSecurityError, bound_csrf, csrf_token, require_csrf
 
@@ -75,13 +75,14 @@ def register_platform(app, config, db_path, asset_dir):
         admin_managing = bool(g.user and g.user['role'] == 'admin' and managed)
         return {'mode': config.mode, 'csrf': bound_csrf(raw_csrf, managed['id']) if admin_managing else raw_csrf,
                 'csrf_raw': raw_csrf, 'user': g.user,
-                'managed_business': managed, 'navigation': navigation, 'test_tools': config.test_tools,
-                'contrast': contrast_color,
+                'managed_business': managed, 'navigation': navigation, 'today': date.today().isoformat(), 'contrast': contrast_color, 'progress_style': progress_style, 'progress_field': progress_field,
+                'max_stamp_icons': MAX_STAMP_ICONS, 'max_reward': MAX_REWARD,
                 'public_art': bool(config.asset_base or config.public_base.startswith('https://')),
-                'push_status': push_readiness(config),
-                'wallet_preview': wallet_preview, 'preview_qr': qr_data('VISTA-PREVIA'),
-                'stamp_preview': lambda p=None, balance=0: (url_for('customer.stamp_art', slug=g.get('customer_slug'), balance=balance)
-                    if g.get('customer_slug') else '/business/art/preview/' + str(balance) + '.png'),
+                'wallet_preview': wallet_preview, 'preview_qr': qr_data(SAMPLE_CODE), 'sample_code': SAMPLE_CODE,
+                # En el espacio del cliente el arte es el del programa publicado (público y sin PII);
+                # la vista de la tarjeta sustituye esta función por el arte ligado a su sesión.
+                'stamp_preview': lambda p=None, balance=0: (url_for('program_art', slug=slug, balance=balance)
+                    if slug else '/business/art/preview/' + str(balance) + '.png'),
                 'app_environment': config.environment,
                 'admin_managing': admin_managing, 'build': app.config['BUILD_ID']}
 
@@ -153,19 +154,44 @@ def register_platform(app, config, db_path, asset_dir):
             abort(404)
         return app.response_class(render_card(p, balance, asset_dir, uploads), mimetype='image/png')
 
+    @app.get('/art/program/<slug>/<int:balance>.png')
+    def program_art(slug, balance):
+        """Arte de progreso del programa publicado: sin sesión y sin datos personales.
+
+        Es la imagen que ve el cliente en el alta y la que recibe Google Wallet; no incluye
+        nombre, teléfono ni saldo real, así que puede servirse y cachearse como recurso público.
+        """
+        try:
+            business = store.business(slug=slug)
+            program = store.program(business['id'], True)
+        except PlatformError:
+            abort(404)
+        if not 0 <= balance <= program['goal']:
+            abort(404)
+        image = cached_progress_art(program, balance, asset_dir, uploads)
+        return app.response_class(image, mimetype='image/png',
+                                  headers={'Cache-Control': 'public, max-age=300'})
+
     @app.get('/art/terms/<tid>/<int:balance>.png')
     def wallet_terms_art(tid, balance):
         """Sellos gráficos del pase: condiciones inmutables y sin datos personales."""
         if not re.fullmatch(r'[a-f0-9]{32}', tid):
             abort(404)
         with store.repo.read() as db:
-            row = db.execute('SELECT body FROM loyalty_terms WHERE id=?', (tid,)).fetchone()
-        if not row:
+            row = db.execute('SELECT body,business_id FROM loyalty_terms WHERE id=?', (tid,)).fetchone()
+            current = db.execute('SELECT published,draft FROM programs WHERE business_id=?',
+                                 (row['business_id'],)).fetchone() if row else None
+        if not row or not current:
             abort(404)
-        p = json.loads(row['body'])
+        terms = json.loads(row['body'])
+        # Diseño vigente (color, icono, estilo) con la meta de esas condiciones: las condiciones son
+        # inmutables pero el diseño puede cambiar y debe llegar a las tarjetas ya emitidas.
+        p = json.loads(current['published'] or current['draft'])
+        p.update({k: terms[k] for k in ('goal', 'reward', 'conditions') if k in terms})
         if not 0 <= balance <= p['goal']:
             abort(404)
-        return app.response_class(render_card(p, balance, asset_dir, uploads), mimetype='image/png')
+        return app.response_class(render_card(p, balance, asset_dir, uploads), mimetype='image/png',
+                                  headers={'Cache-Control': 'public, max-age=300'})
 
     from web.auth import create_auth
     from web.admin import create_admin
