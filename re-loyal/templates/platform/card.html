@@ -9,7 +9,6 @@
 </div>
 {% if not link %}<p class="hint center">{{ 'Google Wallet no está activo en esta prueba.' if mode=='demo' else 'Google Wallet se está preparando; vuelve en unos minutos.' }}</p>{% endif %}
 {% if card.wallet_error %}<p class="warning">{{ card.wallet_error }}</p>{% endif %}
-<section class="panel center progress-panel"><progress max="{{ card.goal }}" value="{{ card.stamps }}" aria-label="Progreso de sellos"></progress><p>{{ card.stamps }} de {{ card.goal }} sellos · {{ program.reward }}{% if card.cycle>1 %} · Ciclo {{ card.cycle }}{% endif %}</p></section>
 {% if rewards %}<section class="panel"><h2>Premios disponibles</h2>{% for reward in rewards %}<div class="list-row"><span><strong>{{ reward.reward_label }}</strong><small>Ganado en el ciclo {{ reward.cycle }}</small></span><span class="badge">Disponible</span></div>{% endfor %}</section>{% endif %}
 {% if recovery %}<a class="notice-link" href="{{ url_for('customer.profile',slug=slug) }}#acceso">{{ icon('key') }}<span>Guarda tu código de acceso</span>{{ icon('chevron-right') }}</a>{% endif %}</div>
 {% endblock %}

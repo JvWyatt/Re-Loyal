@@ -83,4 +83,4 @@ def test_sections_do_not_repeat_other_destinations_or_future_channels(platform):
     settings=client.get('/business/settings').get_data(as_text=True)
     assert 'WhatsApp' not in settings and 'Promociones' not in settings
     messages=client.get('/business/messages').get_data(as_text=True)
-    assert 'todavía no está conectado' in messages   # el canal futuro se declara sin simular envíos
+    assert 'necesita Google Wallet real' in messages   # el canal futuro se declara sin simular envíos

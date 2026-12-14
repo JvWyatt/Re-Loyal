@@ -72,8 +72,13 @@ class WalletWorker:
             with self.store.repo.read() as db:
                 row = db.execute('SELECT status FROM wallet_revocations WHERE business_id=? AND id=?', (bid, payload['revocation'])).fetchone()
             return ('done', None) if row and row['status'] == 'done' else ('queued', 'Baja pendiente.')
-        if kind in ('message', 'push', 'cleanup'):
-            # Canales retirados: los mensajes del comercio ya no se envían a través de la tarjeta.
+        if kind == 'message':
+            from services.messaging import Messaging
+            messaging = Messaging(self.store, wallet=self.sync.wallet)
+            if payload.get('retire'):
+                return messaging.retire_one(bid, payload['recipient'])
+            return messaging.deliver(bid, payload['recipient'], reconcile=payload.get('reconcile', False))
+        if kind in ('push', 'cleanup'):
             return 'cancelled', 'Tipo de trabajo retirado.'
         return 'failed', 'Tipo de trabajo desconocido.'
 
@@ -85,9 +90,17 @@ class WalletWorker:
                 ready.close()
             try:
                 self.sync.queue_stale_programs()  # tarjetas emitidas con una plantilla anterior
+                last_expiry = 0
                 while not stop.is_set():
                     if parent_pid is not None and os.getppid() != parent_pid:
                         break
+                    if time.time() - last_expiry >= 60:
+                        last_expiry = time.time()
+                        try:  # caducidad de mensajes temporales: solo retira mensajes propios vencidos
+                            from services.messaging import Messaging
+                            Messaging(self.store, wallet=self.sync.wallet).expire_due()
+                        except PlatformError:
+                            pass
                     with self.store.repo.transaction() as db:
                         db.execute('INSERT OR REPLACE INTO worker_heartbeats VALUES(?,?,?,?)',
                                    (self.owner, os.getpid(), build, int(time.time())))

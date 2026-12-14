@@ -18,16 +18,19 @@ document.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click'
 // Mensajes: contador de destinatarios, seleccionar/quitar todos y botón desactivado sin selección.
 const messageForm = document.querySelector('[data-messages]');
 if (messageForm) {
-  const boxes = [...messageForm.querySelectorAll('[data-recipient]')];
+  const boxes = [...messageForm.querySelectorAll('[data-recipient]:not(:disabled)')];
   const count = messageForm.querySelector('[data-count]');
   const send = messageForm.querySelector('[data-send]');
   const body = messageForm.querySelector('[data-body]');
   const chars = messageForm.querySelector('[data-chars]');
+  const header = messageForm.querySelector('[data-header]');
+  const headerChars = messageForm.querySelector('[data-header-chars]');
   const refresh = () => {
     const selected = boxes.filter(box => box.checked).length;
     if (count) count.textContent = selected;
     if (send) send.disabled = selected === 0;
     if (chars && body) chars.textContent = body.value.length;
+    if (headerChars && header) headerChars.textContent = header.value.length;
   };
   messageForm.querySelectorAll('[data-select]').forEach(button => button.addEventListener('click', () => {
     boxes.forEach(box => { box.checked = button.dataset.select === 'all'; });
@@ -411,6 +414,13 @@ if (editor) {
   }
   // Selector de color dentro del panel: el nativo del navegador podía abrirse fuera de la pantalla.
   const picker = editor.querySelector('[data-color-picker]');
+  // El selector de color solo se abre al tocar el color actual.
+  const colorToggle = picker.querySelector('[data-color-toggle]');
+  colorToggle.addEventListener('click', () => {
+    const more = picker.querySelector('.color-more');
+    more.hidden = !more.hidden;
+    colorToggle.setAttribute('aria-expanded', String(!more.hidden));
+  });
   if (picker && primary) {
     const hex = picker.querySelector('[data-color-hex]');
     const [hue, sat, light] = ['hue', 'sat', 'light'].map(name => picker.querySelector(`[data-color-${name}]`));
@@ -531,10 +541,23 @@ if (scan) {
 }
 // Hojas inferiores (más, código manual, filtros) y tema/menú lateral.
 document.querySelectorAll('[data-sheet-open]').forEach(button => button.addEventListener('click', () => {
-  // En escritorio las herramientas del editor ya están a la vista: no abrirlas como ventana.
-  if (button.dataset.sheetOpen === 'tools-sheet' && matchMedia('(min-width:1024px)').matches) return;
-  document.getElementById(button.dataset.sheetOpen)?.showModal();
+  const sheet = document.getElementById(button.dataset.sheetOpen);
+  if (!sheet) return;
+  if (button.dataset.sheetOpen === 'tools-sheet') {
+    // Panel del editor: oculto por defecto. En escritorio es un panel lateral; en móvil, una hoja inferior.
+    const desktop = matchMedia('(min-width:1024px)').matches;
+    if (sheet.open && button.hasAttribute('data-tools-toggle')) { sheet.close(); return; }
+    if (!sheet.open) desktop ? sheet.show() : sheet.showModal();
+    return;
+  }
+  sheet.showModal();
 }));
+const toolsSheet = document.getElementById('tools-sheet');
+if (toolsSheet) {
+  const sync = () => document.querySelectorAll('[data-tools-toggle]').forEach(b => b.setAttribute('aria-expanded', String(toolsSheet.open)));
+  toolsSheet.addEventListener('close', sync);
+  new MutationObserver(sync).observe(toolsSheet, {attributes: true, attributeFilter: ['open']});
+}
 document.querySelectorAll('[data-manual-open]').forEach(button => button.addEventListener('click', () => {
   const sheet = document.getElementById('manual-sheet'); sheet?.showModal(); sheet?.querySelector('input')?.focus();
 }));
@@ -598,3 +621,16 @@ if('serviceWorker' in navigator && window.isSecureContext) {
     if('caches' in window)caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('reloyal-public-')).map(key=>caches.delete(key)))).catch(()=>{});
   }
 }
+
+// Estado de un envío: se consulta mientras haya destinatarios en cola y se recarga al terminar.
+document.querySelectorAll('[data-poll]').forEach(panel => {
+  const tick = async () => {
+    try {
+      const response = await fetch(panel.dataset.poll, {headers: {Accept: 'application/json'}, cache: 'no-store'});
+      const counts = await response.json();
+      if (!counts.pending) { location.reload(); return; }
+    } catch (_) { /* se reintenta */ }
+    setTimeout(tick, 3000);
+  };
+  setTimeout(tick, 3000);
+});

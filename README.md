@@ -11,11 +11,11 @@ Los clientes **no crean cuenta**: dejan nombre, teléfono, correo (opcional) y f
 | **Inicio** | Clientes, nuevos, sellos de la semana, tarjetas activas, recompensas por entregar y gráfica de sellos por día |
 | **Escanear** | Cámara del teléfono → tarjeta del cliente → un toque para el sello o la recompensa |
 | **Clientes** | Buscar, registrar en el mostrador, editar, eliminar |
-| **Tarjeta** | Editor visual completo (logo, colores, sellos, iconos, detalles) con vista previa de Google y Apple |
-| **Mensajes** | Segmentos (cumpleaños, cerca de completar, nuevos, todos), lista editable de destinatarios y texto. **El envío real aún no está conectado**: «Enviar» deja el mensaje preparado y lo indica |
+| **Tarjeta** | Editor visual completo con vista previa de Google y Apple, vigencia opcional y **Nuevo programa** (renueva premio, promoción, sellos y vigencia reiniciando los sellos) |
+| **Mensajes** | Segmentos (cumpleaños, cerca de completar, nuevos, todos) o mensaje individual, enviados como **mensajes nativos de Google Wallet con notificación** (`AddMessage` + `TEXT_AND_NOTIFY`), con historial, límites y reintentos |
 | **Negocio** | Enlace y QR del programa, estado de Google Wallet |
 
-Pendiente para próximas versiones: envío real de mensajes (WhatsApp u otro), emisión de `.pkpass` firmado de Apple (requiere licencia de Apple), verificación por SMS. Arquitectura y decisiones: [re-loyal/docs/arquitectura.md](re-loyal/docs/arquitectura.md).
+Pendiente para próximas versiones: mensajes por WhatsApp/SMS (los de Google Wallet ya funcionan), emisión de `.pkpass` firmado de Apple (requiere licencia de Apple), verificación por SMS. Arquitectura y decisiones: [re-loyal/docs/arquitectura.md](re-loyal/docs/arquitectura.md).
 
 ## Instalación
 

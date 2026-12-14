@@ -38,7 +38,7 @@ def test_finish_projects_original_terms_in_wallet_object(setup, transport):
     oid = card['object_id']
     body = transport.resources['loyaltyObject/' + oid]
     modules = {item['id']: item['body'] for item in body['textModulesData']}
-    assert modules['reward'] == old['reward'] and modules['conditions'] == old['conditions']
+    assert set(modules) == {'conditions'} and modules['conditions'] == old['conditions']
     assert 'Premio nuevo' not in json.dumps(body) and 'Condiciones nuevas' not in json.dumps(body)
     assert body['heroImage']['sourceUri']['uri'].split('/')[-2] == card['terms_id']
     class_body = transport.resources['loyaltyClass/' + body['classId']]

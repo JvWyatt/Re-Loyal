@@ -6,7 +6,7 @@ from domain.program import SAMPLE_CODE, card_modules, class_modules, contrast_co
 
 # Súbelo cuando cambie la plantilla o el contenido enviado a Google: las tarjetas ya emitidas se
 # vuelven a sincronizar solas (sin volver a emitirlas).
-MAPPER_VERSION = 4
+MAPPER_VERSION = 5
 
 
 def image(uri, description):
@@ -57,8 +57,10 @@ def object_payload(program, card, class_id, object_id, public_url=''):
             'textModulesData': card_modules(program, card), 'heroImage': None,
             'imageModulesData': ([{'id': 'reward_image', 'mainImage': image(program['wallet_reward_image'],
                                  'Recompensa')} ] if program.get('wallet_reward_image') else [])}
-    if public_url:
-        body['linksModuleData'] = {'uris': [{'uri': public_url, 'description': 'Ver o recuperar mi tarjeta'}]}
+    if program.get('valid_until'):
+        body['validTimeInterval'] = {'end': {'date': program['valid_until'] + 'T23:59:59'}}
+    # Los detalles quedan para los mensajes: sin enlaces ni módulos repetidos. `None` retira los de versiones anteriores.
+    body['linksModuleData'] = None
     return body
 
 

@@ -134,8 +134,6 @@ def test_businesses_are_isolated_everywhere(platform):
     assert store.card(bid, mine)['stamps'] == 0
     members = Messaging(store).members(other, 'all', {})
     assert [m['id'] for m in members] == [theirs]
-    with pytest.raises(PlatformError):
-        Messaging(store).prepare(other, actor(store, other), 'all', None, 'Hola', [mine])
 
 
 # ---- mensajes y segmentación -------------------------------------------------------------
@@ -169,52 +167,21 @@ def test_segments_use_real_data(platform):
     assert me
 
 
-def test_draft_is_independent_from_the_card_and_never_pretends_to_send(platform):
-    _, store, bid = platform
-    me = actor(store, bid)
-    a = register(store, bid, 'Ana', '541100000020')
-    b = register(store, bid, 'Beto', '541100000021')
-    before_program = store.program(bid)
-    with store.repo.read() as db:
-        jobs_before = db.execute('SELECT COUNT(*) FROM wallet_jobs').fetchone()[0]
-        versions_before = {r['id']: r['version'] for r in db.execute('SELECT id,version FROM cards')}
-    msg = Messaging(store)
-    draft = msg.prepare(bid, me, 'all', None, 'Hola, esta semana 2x1', [a])   # Beto quitado a mano
-    result = msg.send(bid, me, draft)
-    assert result['delivered'] is False and 'No se envió nada' in result['reason']
-    with store.repo.read() as db:
-        row = dict(db.execute('SELECT * FROM message_drafts WHERE id=?', (draft,)).fetchone())
-        recipients = [r[0] for r in db.execute('SELECT card_id FROM message_recipients WHERE draft_id=?', (draft,))]
-        assert db.execute('SELECT COUNT(*) FROM wallet_jobs').fetchone()[0] == jobs_before
-        assert {r['id']: r['version'] for r in db.execute('SELECT id,version FROM cards')} == versions_before
-    assert recipients == [a] and b not in recipients
-    assert (row['status'], row['segment_size']) == ('prepared', 2)          # segmento 2, selección final 1
-    assert store.program(bid) == before_program                              # la tarjeta no se toca
-    assert msg.history(bid)[0]['recipients'] == 1
-    with pytest.raises(PlatformError, match='Selecciona'):
-        msg.prepare(bid, me, 'all', None, 'Hola', [])
-    with pytest.raises(PlatformError, match='mensaje'):
-        msg.prepare(bid, me, 'all', None, '   ', [a])
 
 
-def test_messages_page_flow(platform):
+def test_messages_page_in_local_mode_never_pretends_to_send(platform):
     app, store, bid = platform
-    a = register(store, bid, 'Ana', '541100000022')
-    b = register(store, bid, 'Beto', '541100000023')
+    register(store, bid, 'Ana', '541100000022')
     owner = app.test_client()
     login(owner)
     page = owner.get('/business/messages?segment=all').data.decode()
-    assert 'Ana' in page and 'Beto' in page and 'Enviar' in page
-    assert 'todavía no está conectado' in page
+    assert 'Ana' in page and 'Enviar' in page and 'Sin pase en Wallet' in page
+    assert 'El envío necesita Google Wallet real' in page and 'data-send disabled' in page
     assert owner.get('/business/messages?segment=inventado').status_code == 400
-    response = post(owner, '/business/messages', {'segment': 'all', 'body': 'Hola', 'cards': [a]})
-    assert response.status_code == 303
-    assert 'No se envió nada' in owner.get('/business/messages').data.decode()
     with store.repo.read() as db:
-        assert db.execute('SELECT COUNT(*) FROM message_recipients').fetchone()[0] == 1
-    # El envío no se puede disparar sin destinatarios
-    assert post(owner, '/business/messages', {'segment': 'all', 'body': 'Hola'}).status_code == 400
-    assert b
+        assert db.execute('SELECT COUNT(*) FROM message_drafts').fetchone()[0] == 0
+    assert post(owner, '/business/messages/review', {'segment': 'all', 'header': 'Hola', 'body': 'Hola',
+                                                     'cards': [store.cards(bid)[0]['id']]}).status_code == 400
 
 
 # ---- panel y navegación ------------------------------------------------------------------
@@ -264,7 +231,7 @@ def test_merchant_can_register_a_customer(platform):
 
 # ---- migración y demostración ------------------------------------------------------------
 def test_v9_migration_is_additive(tmp_path):
-    from repositories.migrations import _upgrade, migrate
+    from repositories.migrations import CURRENT_VERSION, _upgrade, migrate
     path = tmp_path / 'old.sqlite3'
     migrate(path)
     with sqlite3.connect(path) as db:
@@ -272,7 +239,7 @@ def test_v9_migration_is_additive(tmp_path):
         columns = {r[1] for r in db.execute('PRAGMA table_info(cards)')}
         assert {'message_drafts', 'message_recipients', 'wallet_campaigns', 'loyalty_promotions'} <= tables
         assert 'birth_date' in columns
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 9
+        assert db.execute('PRAGMA user_version').fetchone()[0] == CURRENT_VERSION
     assert _upgrade
 
 
@@ -321,3 +288,32 @@ def test_restore_demo_on_empty_install_creates_documented_accounts(tmp_path):
     client = app.test_client()
     assert login(client, admin=True).status_code == 303
     assert (today := date.today()) and timedelta(days=1)
+
+
+def test_dashboard_has_four_charts_and_no_messaging(platform):
+    app, store, bid = platform
+    me = actor(store, bid)
+    a = register(store, bid, 'Ana', '541100000040')
+    register(store, bid, 'Beto', '541100000041')
+    store.movement(bid, a, 'stamp', me, operation_key='d1')
+    owner = app.test_client()
+    login(owner)
+    main = owner.get('/business/').data.decode().split('<main', 1)[1]
+    assert main.count('class="bars"') + main.count('class="donut"') + main.count('class="hbars"') + main.count('class="line-chart"') == 4
+    assert 'mensaj' not in main.lower() and '/business/messages' not in main
+    stats = store.dashboard(bid)
+    assert stats['donut_total'] == 2 and sum(s['n'] for s in stats['donut']) == 2
+    assert sum(d['n'] for d in stats['weekdays']) == 1 and sum(w['n'] for w in stats['weeks']) == 2
+
+
+def test_editor_panel_is_hidden_by_default_and_save_buttons_do_not_float(platform):
+    from pathlib import Path
+    app, _, _ = platform
+    owner = app.test_client()
+    login(owner)
+    page = owner.get('/business/program').data.decode()
+    assert 'data-tools-toggle' in page and 'aria-label="Editar el diseño de la tarjeta"' in page
+    assert '<dialog class="editor-tools tools-sheet sheet" id="tools-sheet"' in page and 'id="tools-sheet" open' not in page
+    assert page.index('class="editor-savebar"') > page.index('class="wallet-editor-layout"')
+    css = (Path(__file__).parent.parent / 'static' / 'css' / 'platform.css').read_text()
+    assert '.editor-savebar, .wysiwyg-editor .editor-savebar { position:static;' in css

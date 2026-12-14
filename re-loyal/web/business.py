@@ -7,9 +7,11 @@ from uuid import uuid4
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 from PIL import Image, ImageOps
 
-from domain.program import PlatformError, validate_program
+from domain.program import PlatformError, program_expired, validate_program
 from services.card_service import qr_data
-from services.messaging import MAX_BODY, OPTIONS, SEGMENTS, Messaging
+from services.loyalty_programs import economic
+from services.messaging import HEADER_MAX, MAX_BODY, NOTIFY_LIMIT, OPTIONS, SEGMENTS, STATUS, Messaging
+from services.renewal import Renewals
 from services.platform_service import uid
 from web.platform import role
 
@@ -19,7 +21,8 @@ PAGE_SIZE = 25
 def create_business_blueprint(store, sync, config):
     bp = Blueprint('business', __name__, url_prefix='/business')
     bp.before_request(role('business')(lambda: None))
-    messaging = Messaging(store)
+    messaging = Messaging(store, wallet=sync.wallet)
+    renewals = Renewals(store)
 
     def tenant():
         return g.business_id
@@ -44,6 +47,8 @@ def create_business_blueprint(store, sync, config):
         for key in ('description', 'reward', 'conditions'):
             if key not in request.form:
                 data[key] = current.get(key, '')
+        if 'valid_until' not in request.form:
+            data['valid_until'] = current.get('valid_until', '')
         data['final_special'] = request.form.get('final_special') == 'yes'
         data['apple'] = {'logo_text': request.form.get('apple_logo_text', ''),
                          'strip': request.form.get('apple_strip', 'yes') == 'yes'}
@@ -231,8 +236,43 @@ def create_business_blueprint(store, sync, config):
         with store.repo.read() as db:
             status = dict(db.execute('SELECT * FROM programs WHERE business_id=?', (tenant(),)).fetchone())
         status['has_draft_changes'] = bool(status['published'] and validate_program(json.loads(status['draft']), strict=False) != validate_program(json.loads(status['published']), strict=False))
+        status['economic_change'] = bool(status['published'] and store.has_activity(tenant()) and economic(
+            validate_program(json.loads(status['draft']), strict=False)) != economic(validate_program(json.loads(status['published']), strict=False)))
+        published = json.loads(status['published']) if status['published'] else {}
         return render_template('platform/editor.html', program=validate_program(store.program(tenant()), strict=False),
-                               publication=status, share_url=public_url())
+                               publication=status, share_url=public_url(), expired=program_expired(published),
+                               published_until=published.get('valid_until', ''), wallet_status=renewals.wallet_status(tenant()))
+
+    @bp.route('/program/renew', methods=['GET', 'POST'])
+    def renew():
+        """Nuevo programa: formulario → revisión (cambios y clientes afectados) → confirmación explícita."""
+        if request.method == 'POST':
+            review = renewals.review(tenant(), request.form)
+            return render_template('platform/renew_review.html', review=review, form=request.form, token=uid(),
+                                   mode=config.mode, header_max=HEADER_MAX, max_body=MAX_BODY)
+        return render_template('platform/renew.html', values=renewals.defaults(tenant()), history=renewals.history(tenant()),
+                               impact=renewals.impact(tenant()), header_max=HEADER_MAX, max_body=MAX_BODY)
+
+    @bp.post('/program/renew/apply')
+    def renew_apply():
+        if request.form.get('confirm') != 'yes':
+            raise PlatformError('Confirma el reinicio de los sellos para aplicar el nuevo programa.')
+        result = renewals.apply(tenant(), g.user['id'], request.form, request.form.get('token'))
+        if not result['applied']:
+            flash('Este nuevo programa ya estaba aplicado.')
+            return redirect(url_for('business.program'), 303)
+        if config.environment == 'test':
+            sync.request_refresh(tenant())
+        impact = result['impact']
+        text = (f"Nuevo programa activo. {impact['total']} tarjetas empiezan en 0"
+                f"{', ' + str(impact['rewards_kept']) + ' premio(s) sin canjear se conservan' if impact['rewards_kept'] else ''}. "
+                'Las tarjetas de Google Wallet se actualizan solas.')
+        if result.get('message'):
+            text += ' Mensaje de la promoción en cola.'
+        elif result.get('message_note'):
+            text += ' El mensaje no se envió: ' + result['message_note']
+        flash(text)
+        return redirect(url_for('business.program'), 303)
 
     @bp.post('/publish')
     def publish():
@@ -317,7 +357,9 @@ def create_business_blueprint(store, sync, config):
         card = store.card(tenant(), cid)
         return render_template('platform/customer_detail.html', card=card,
                                history=store.history(tenant(), cid),
-                               rewards=store.earned_rewards(tenant(), cid))
+                               rewards=store.earned_rewards(tenant(), cid), token=uid(),
+                               messages=messaging.for_customer(tenant(), cid), can_send=config.mode == 'real',
+                               header_max=HEADER_MAX, max_body=MAX_BODY, statuses=STATUS)
 
     @bp.post('/customers/<cid>/edit')
     def edit_customer(cid):
@@ -349,24 +391,106 @@ def create_business_blueprint(store, sync, config):
         flash('Actualización de Google Wallet solicitada.')
         return redirect(url_for('business.settings'), 303)
 
-    @bp.route('/messages', methods=['GET', 'POST'])
+    @bp.get('/messages')
     def messages():
-        """Segmento → lista editable → mensaje. «Enviar» prepara el envío; no hay proveedor conectado."""
-        if request.method == 'POST':
-            store.limit('messages:' + g.user['id'], 60)
-            draft = messaging.prepare(tenant(), g.user['id'], request.form.get('segment'),
-                                      request.form.get('option'), request.form.get('body'),
-                                      request.form.getlist('cards'))
-            result = messaging.send(tenant(), g.user['id'], draft)
-            flash('Mensaje preparado para ' + str(len(request.form.getlist('cards'))) + ' clientes. ' + result['reason'])
-            return redirect(url_for('business.messages'), 303)
-        segment = request.args.get('segment', 'birthday')
-        segment, params = messaging.normalize(segment, request.args.get('option'))
+        """Segmento → lista editable → mensaje → revisar y enviar por Google Wallet; historial debajo."""
+        segment, params = messaging.normalize(request.args.get('segment', 'birthday'), request.args.get('option'))
         members = messaging.members(tenant(), segment, params)
         option_name, choices = OPTIONS.get(segment, (None, ()))
+        try:
+            page = max(1, int(request.args.get('page', 1)))
+        except ValueError:
+            page = 1
+        total = messaging.count(tenant())
+        pages = max(1, (total + 9) // 10)
+        page = min(page, pages)
         return render_template('platform/messages.html', segments=SEGMENTS, segment=segment, choices=choices,
                                option=params.get(option_name) if option_name else None, members=members,
-                               history=messaging.history(tenant()), max_body=MAX_BODY)
+                               history=messaging.history(tenant(), limit=10, offset=(page - 1) * 10),
+                               page=page, pages=pages, header_max=HEADER_MAX, max_body=MAX_BODY,
+                               can_send=config.mode == 'real', notify_limit=NOTIFY_LIMIT)
+
+    def message_form():
+        header, body = messaging.validate_message(request.form.get('header'), request.form.get('body'))
+        return header, body, request.form.get('notify') == 'yes', request.form.getlist('cards')
+
+    def message_expiry():
+        return Messaging.expiry(request.form.get('expires_on', ''))[0] or ''
+
+    @bp.post('/messages/review')
+    def message_review():
+        store.limit('messages:' + g.user['id'], 60)
+        header, body, notify, ids = message_form()
+        expires_on = message_expiry()
+        segment, params = messaging.normalize(request.form.get('segment'), request.form.get('option'))
+        if not ids:
+            raise PlatformError('Selecciona al menos un cliente.')
+        if config.mode != 'real':
+            raise PlatformError('El envío por Google Wallet necesita Wallet real configurado; en modo local no se simula.')
+        return render_template('platform/message_review.html', header=header, body=body, notify=notify, ids=ids,
+                               segment=segment, option=request.form.get('option', ''), token=uid(), expires_on=expires_on,
+                               summary=messaging.preview(tenant(), ids, notify), label=SEGMENTS[segment],
+                               notify_limit=NOTIFY_LIMIT)
+
+    @bp.post('/messages/send')
+    def message_send():
+        header, body, notify, ids = message_form()
+        draft = messaging.send_segment(tenant(), g.user['id'], request.form.get('segment'), request.form.get('option'),
+                                       header, body, ids, notify=notify, token=request.form.get('token'),
+                                       expires_on=request.form.get('expires_on', ''))
+        flash('Mensaje en cola. Sustituye al mensaje temporal anterior de cada tarjeta; la información permanente no cambia.')
+        return redirect(url_for('business.message_detail', draft=draft), 303)
+
+    @bp.get('/messages/<draft>')
+    def message_detail(draft):
+        content, recipients, counts = messaging.draft(tenant(), draft)
+        return render_template('platform/message_detail.html', draft=content, recipients=recipients, counts=counts,
+                               statuses=STATUS)
+
+    @bp.get('/messages/<draft>/status')
+    def message_status(draft):
+        _, _, counts = messaging.draft(tenant(), draft)
+        return counts, {'Cache-Control': 'no-store'}
+
+    @bp.post('/messages/<draft>/<recipient>/<action>')
+    def message_recipient(draft, recipient, action):
+        if action == 'retire':
+            messaging.retire(tenant(), g.user['id'], recipient=recipient)
+            flash('Retirada solicitada: el mensaje desaparece de los detalles de esa tarjeta.')
+        elif action == 'retry':
+            messaging.retry(tenant(), g.user['id'], recipient)
+            flash('Reintento en cola con un mensaje nuevo.')
+        elif action == 'check':
+            messaging.reconcile(tenant(), g.user['id'], recipient)
+            flash('Comprobación solicitada. No se reenvía nada.')
+        else:
+            abort(404)
+        return redirect(url_for('business.message_detail', draft=draft), 303)
+
+    @bp.post('/messages/<draft>/retire')
+    def message_retire(draft):
+        count = messaging.retire(tenant(), g.user['id'], draft=draft)
+        flash(f'Retirada solicitada para {count} tarjeta(s). Las condiciones y demás información permanente no se tocan.')
+        return redirect(url_for('business.message_detail', draft=draft), 303)
+
+    @bp.post('/customers/<cid>/message/retire')
+    def customer_message_retire(cid):
+        store.card(tenant(), cid)
+        messaging.retire(tenant(), g.user['id'], card=cid)
+        flash('Mensaje activo retirado de esa tarjeta.')
+        return redirect(url_for('business.customer_detail', cid=cid), 303)
+
+    @bp.post('/customers/<cid>/message')
+    def customer_message(cid):
+        """Mensaje individual a un cliente (misma cola y mismos límites que el colectivo)."""
+        store.limit('messages:' + g.user['id'], 60)
+        store.card(tenant(), cid)
+        header, body = messaging.validate_message(request.form.get('header'), request.form.get('body'))
+        draft = messaging.send(tenant(), g.user['id'], header, body, [cid], segment='one',
+                               notify=request.form.get('notify') == 'yes', token=request.form.get('token'),
+                               expires_on=request.form.get('expires_on', ''))
+        flash('Mensaje en cola. Sustituye al mensaje temporal anterior de esta tarjeta.')
+        return redirect(url_for('business.message_detail', draft=draft), 303)
 
     @bp.route('/settings', methods=['GET', 'POST'])
     def settings():

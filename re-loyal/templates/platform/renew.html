@@ -1,0 +1,23 @@
+{% extends 'platform/base.html' %}{% block content %}
+{% from 'platform/components.html' import icon %}
+<div class="heading"><div><span class="eyebrow">Tarjeta</span><h1>Nuevo programa</h1></div><a class="button secondary" href="{{ url_for('business.program') }}">{{ icon('chevron-left') }} <span class="action-label">Volver</span></a></div>
+<p class="hint">Renueva el premio o la promoción y empieza de cero para todos tus clientes. Los clientes y su historial se conservan; las tarjetas de Google Wallet se actualizan solas.</p>
+{% if values.expired %}<p class="warning">El programa actual caducó: ya no se dan sellos. Define la nueva vigencia.</p>{% endif %}
+<section class="panel narrow"><form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Premio<input name="reward" value="{{ values.reward }}" required maxlength="20"></label>
+  <label>Promoción<textarea name="conditions" rows="2" required maxlength="1000">{{ values.conditions }}</textarea></label>
+  <div class="field-pair"><label>Sellos para el premio<input type="number" name="goal" value="{{ values.goal }}" min="1" max="30" required inputmode="numeric"></label>
+  <label>Vigencia (opcional)<input type="date" name="valid_until" value="{{ values.valid_until }}" min="{{ today }}"></label></div>
+  <p class="hint">Sin fecha, el programa no caduca. Los sellos de más de 8 se muestran como barra de progreso.</p>
+  <details class="announce" {{ 'open' if impact.announce }}><summary>Anunciar la promoción por Google Wallet</summary>
+    <label class="check"><input type="checkbox" name="announce" value="yes"> Enviar un mensaje con notificación a los clientes con tarjeta guardada ({{ impact.announce }})</label>
+    <label>Título<input name="header" maxlength="{{ header_max }}" placeholder="Ej. ¡Nueva promoción!"></label>
+    <label>Mensaje<textarea name="body" rows="2" maxlength="{{ max_body }}" placeholder="Cuenta la novedad en una frase."></textarea></label>
+    <label>Caduca (opcional)<input type="date" name="announce_until" min="{{ today }}"></label>
+    <p class="hint">Es un mensaje temporal: sustituye al anterior de cada tarjeta y no cambia sus condiciones.</p></details>
+  {% if values.has_draft_changes %}<p class="hint">Se publicarán también los cambios de diseño guardados en el borrador.</p>{% endif %}
+  <div class="form-actions"><button>Revisar cambios →</button></div>
+</form></section>
+{% if history %}<section class="panel"><h2>Programas anteriores</h2>
+{% for r in history %}<div class="list-row"><span><strong>{{ r.previous.reward or '—' }} · {{ r.previous.goal or '?' }} sellos</strong><small>{{ r.previous.conditions|truncate(70) if r.previous.conditions }}</small></span><span class="row-end"><small>Renovado el {{ r.created_at[:10] }}</small><small>{{ r.with_progress }} con progreso · {{ r.rewards_kept }} premio(s) conservados</small></span></div>{% endfor %}</section>{% endif %}
+{% endblock %}

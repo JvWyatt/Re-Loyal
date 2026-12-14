@@ -24,7 +24,7 @@ templates/ static/   interfaz (una sola hoja de estilos con tokens, un solo JS)
 
 La plataforma (`/admin/`) solo crea y administra comercios; en producción es accesible únicamente desde `127.0.0.1`.
 
-## Modelo de datos (esquema v9)
+## Modelo de datos (esquema v11)
 
 Núcleo del producto:
 
@@ -35,7 +35,8 @@ Núcleo del producto:
 | `cards` | Cliente + tarjeta: nombre, teléfono, correo (opcional), `birth_date`, sellos, ciclo, `id` (QR) |
 | `movements` | Cada sello y cada entrega (`kind`), con día, ciclo y operación idempotente |
 | `earned_rewards`, `card_archive`, `cycle_resets` | Recompensas ganadas y ciclos cerrados |
-| `message_drafts`, `message_recipients` | **Mensajes propios**: segmento, selección final y texto. No tocan la tarjeta |
+| `message_drafts`, `message_recipients` | **Mensajes**: título, texto, segmento, y por destinatario el estado del envío a Wallet. No tocan los campos de la tarjeta |
+| `program_renewals` | Historial de renovaciones: fecha, clientes afectados, premios conservados |
 | `wallet_jobs`, `wallet_revocations`, `worker_heartbeats` | Cola durable hacia Google Wallet |
 | `events`, `consents`, `customer_audit`, `media`, `auth_attempts` | Hechos, aceptación de condiciones, auditoría, imágenes por comercio, límites de intentos |
 
@@ -55,11 +56,19 @@ Todas las tablas de datos del comercio llevan `business_id` y las relaciones usa
 
 `PlatformService.movement` es la única vía. Protecciones: un sello por cliente y día (también entre ciclos), nunca por encima de la meta, y la misma pulsación repetida (`operation_key`) se registra una vez. Al llegar a la meta queda una recompensa pendiente; **Entregar recompensa** la marca, archiva el ciclo y abre el siguiente automáticamente (sin confirmaciones). Si el comercio cambia la meta, las tarjetas en curso terminan su ciclo con las condiciones con las que se emitieron.
 
-## Mensajes
+## Mensajes (Google Wallet nativo)
 
-`services/messaging.py` define los segmentos reales a partir de los datos: **Cumpleaños** (próximos 7/30 días), **Cerca de completar** (faltan ≤1/2/3 sellos), **Clientes nuevos** (últimos 7/30 días) y **Todos**. El comercio ve la lista, puede quitar clientes o volver a seleccionarlos y redacta el texto. El servidor recalcula el segmento y rechaza cualquier cliente que no pertenezca a él o al comercio.
+`services/messaging.py` define los segmentos (**Cumpleaños**, **Cerca de completar**, **Clientes nuevos**, **Todos**) y envía cada mensaje con `AddMessage` sobre el objeto de cada cliente (`loyaltyObject/{id}/addMessage`) y `messageType = TEXT_AND_NOTIFY`. Aparece en los detalles de la tarjeta y Google Wallet manda la notificación. No se escribe nada en la descripción ni en los campos de la tarjeta. Guía de uso y límites: [mensajes-y-renovacion.md](mensajes-y-renovacion.md).
 
-El envío real **no está implementado**. «Enviar» guarda el borrador como `prepared` (segmento inicial vs. selección final) y lo dice en pantalla. Para conectar un canal: implementar `MessageProvider.send` y pasarlo a `Messaging(store, provider=...)`; `Messaging.send` debe recorrer `message_recipients` y marcar el borrador como `sent`. No se usa ningún campo de la tarjeta de Wallet para comunicar mensajes.
+Cada tarjeta tiene **un solo mensaje temporal activo**: el siguiente lo sustituye (solo a él, por ID propio), puede caducar y retirarse a mano, y el historial se conserva; la información permanente de la tarjeta no se toca nunca.
+
+Flujo: segmento → lista editable → título y mensaje → **Enviar** → resumen (cuántos con aviso, cuántos sin aviso, cuántos omitidos) → **Confirmar y enviar**. El envío es una cola (`wallet_jobs`, un trabajo por tarjeta) que procesa el worker; el historial (`message_drafts`, `message_recipients`) muestra el estado de cada destinatario. También hay mensaje individual desde la ficha del cliente.
+
+## Programa: ediciones, vigencia y renovación
+
+- **Edición ordinaria** (editor): diseño y textos; si cambias premio, promoción o sellos solo afecta a tarjetas nuevas y las que están en curso terminan su ciclo.
+- **Vigencia** opcional (`valid_until`): vacía = indefinido. Al pasar la fecha no se dan sellos ni hay altas nuevas (los premios ganados se siguen entregando) y Google marca el pase como caducado (`validTimeInterval.end`).
+- **Nuevo programa** (`services/renewal.py`): premio, promoción, sellos y vigencia nuevos; reinicia colectivamente los sellos tras una revisión y una confirmación explícita. Conserva clientes, historial y premios sin canjear; archiva cada ciclo (`card_archive`), guarda el registro en `program_renewals` y actualiza las tarjetas de Google sobre el mismo objeto.
 
 ## Google Wallet y Apple Wallet
 

@@ -1,28 +1,37 @@
 {% extends 'platform/base.html' %}{% block content %}
 {% from 'platform/components.html' import icon %}
-<div class="heading"><div><span class="eyebrow">Comunicación</span><h1>Mensajes</h1></div></div>
+<div class="heading"><div><span class="eyebrow">Google Wallet</span><h1>Mensajes</h1></div></div>
+{% if not can_send %}<p class="warning">El envío necesita Google Wallet real configurado. En modo local puedes ver los segmentos, pero no se envía ni se simula nada.</p>{% endif %}
 <section class="panel">
   <h2>1 · ¿A quién?</h2>
   <nav class="segment-tabs" aria-label="Segmento de clientes">{% for key,label in segments.items() %}<a href="{{ url_for('business.messages',segment=key) }}" {% if key==segment %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
   {% if choices %}<nav class="chips" aria-label="Periodo">{% for value,label in choices %}<a href="{{ url_for('business.messages',segment=segment,option=value) }}" {% if value==option %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>{% endif %}
-  <p class="hint">El segmento propone clientes; tú decides a quién enviar.</p>
 </section>
-<form method="post" id="message-form" data-messages>
+<form method="post" action="{{ url_for('business.message_review') }}" id="message-form" data-messages>
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="segment" value="{{ segment }}"><input type="hidden" name="option" value="{{ option if option is not none }}">
   <section class="panel">
-    <div class="selection-bar"><h2>2 · Destinatarios</h2><div aria-live="polite"><strong data-count>{{ members|length }}</strong> de {{ members|length }} seleccionados</div></div>
+    {% set reachable = members|selectattr('google')|list %}
+    <div class="selection-bar"><h2>2 · Destinatarios</h2><div aria-live="polite"><strong data-count>{{ reachable|length }}</strong> de {{ members|length }} seleccionados</div></div>
     {% if members %}<div class="selection-actions"><button type="button" class="quiet" data-select="all">Seleccionar todos</button><button type="button" class="quiet" data-select="none">Quitar todos</button></div>
-    <div class="recipient-list">{% for m in members %}<label class="recipient"><input type="checkbox" name="cards" value="{{ m.id }}" checked data-recipient><span class="avatar" aria-hidden="true">{{ m.name[:1]|upper }}</span><span><strong>{{ m.name }}</strong><small>+{{ m.phone }}</small></span>{% if m.reason %}<span class="badge">{{ m.reason }}</span>{% endif %}</label>{% endfor %}</div>
-    {% else %}<div class="empty-state"><p>Ningún cliente cumple este criterio ahora.{% if segment=='birthday' %} Los cumpleaños se registran al dar de alta a los clientes.{% endif %}</p></div>{% endif %}
+    <div class="recipient-list">{% for m in members %}<label class="recipient {{ 'is-off' if not m.google }}"><input type="checkbox" name="cards" value="{{ m.id }}" {{ 'checked' if m.google else 'disabled' }} data-recipient {{ 'data-reachable' if m.google }}><span class="avatar" aria-hidden="true">{{ m.name[:1]|upper }}</span><span><strong>{{ m.name }}</strong><small>+{{ m.phone }}{% if m.reason %} · {{ m.reason }}{% endif %}</small></span>{% if not m.google %}<span class="badge">Sin pase en Wallet</span>{% elif not m.notify_left %}<span class="badge" title="Ya recibió {{ notify_limit }} avisos en 24 h: este mensaje llegará sin notificación">Sin aviso hoy</span>{% endif %}</label>{% endfor %}</div>
+    {% else %}<div class="empty-state"><p>Ningún cliente cumple este criterio ahora.{% if segment=='birthday' %} Los cumpleaños salen de la fecha de nacimiento del registro.{% endif %}</p></div>{% endif %}
   </section>
   <section class="panel">
     <h2>3 · Mensaje</h2>
-    <label class="sr-only" for="body">Mensaje</label><textarea id="body" name="body" maxlength="{{ max_body }}" rows="4" required placeholder="Escribe tu mensaje…" data-body></textarea>
+    <label>Título<input name="header" maxlength="{{ header_max }}" required placeholder="Ej. Tu sello te espera" data-header></label>
+    <p class="hint"><span data-header-chars>0</span> / {{ header_max }}</p>
+    <label>Mensaje<textarea name="body" maxlength="{{ max_body }}" rows="3" required placeholder="Escribe tu mensaje…" data-body></textarea></label>
     <p class="hint"><span data-chars>0</span> / {{ max_body }}</p>
-    <div class="form-actions"><button data-send {{ 'disabled' if not members }}>{{ icon('megaphone') }} Enviar</button></div>
-    <p class="hint">El envío por WhatsApp todavía no está conectado: al pulsar Enviar, el mensaje queda preparado y no se envía nada.</p>
+    <label class="check"><input type="checkbox" name="notify" value="yes" checked> Avisar al teléfono con una notificación de Google Wallet</label>
+    <label>Caduca (opcional)<input type="date" name="expires_on" min="{{ today }}"></label>
+    <div class="form-actions"><button data-send {{ 'disabled' if not (can_send and reachable) }}>{{ icon('megaphone') }} Enviar</button></div>
+    <p class="hint"><strong>Mensaje temporal:</strong> cada tarjeta muestra uno solo; este sustituye al anterior. Las condiciones y reglas del programa son información permanente y no cambian. Sin fecha, queda hasta que lo sustituyas o lo retires.</p>
+    <p class="hint">Se añade a los detalles de la tarjeta de cada cliente con el pase guardado. Google permite {{ notify_limit }} avisos por tarjeta cada 24 h y el cliente debe tener las notificaciones de Wallet activadas.</p>
   </section>
 </form>
-{% if history %}<section class="panel"><h2>Preparados</h2>
-{% for h in history %}<div class="list-row"><span><strong>{{ h.segment_label }}</strong><small>{{ h.body|truncate(70) }}</small></span><span class="row-end"><span class="badge">{{ h.recipients }} de {{ h.segment_size }}</span><small>{{ h.created_at[:10] }} · {{ 'No enviado' if h.status!='sent' else 'Enviado' }}</small></span></div>{% endfor %}</section>{% endif %}
+<section class="panel"><h2>Historial</h2>
+{% for h in history %}<a class="list-row row-link" href="{{ url_for('business.message_detail',draft=h.id) }}"><span><strong>{{ h.header or 'Mensaje preparado' }}</strong><small>{{ h.segment_label }} · {{ h.created_at[:10] }}{% if h.status=='prepared' %} · sin enviar{% endif %}</small></span><span class="row-end"><span class="badge {{ 'ok' if h.accepted and not (h.pending or h.failed or h.unknown) }}">{{ h.accepted }} de {{ h.recipients }}</span>{% if h.pending %}<small>{{ h.pending }} en cola</small>{% elif h.failed or h.unknown %}<small>{{ h.failed + h.unknown }} con incidencia</small>{% endif %}</span></a>
+{% else %}<p class="hint">Aún no has enviado mensajes.</p>{% endfor %}
+{% if pages>1 %}<nav class="pager" aria-label="Páginas">{% if page>1 %}<a href="{{ url_for('business.messages',segment=segment,option=option,page=page-1) }}">{{ icon('chevron-left') }} Anterior</a>{% endif %}<span>Página {{ page }} de {{ pages }}</span>{% if page<pages %}<a href="{{ url_for('business.messages',segment=segment,option=option,page=page+1) }}">Siguiente {{ icon('chevron-right') }}</a>{% endif %}</nav>{% endif %}
+</section>
 {% endblock %}

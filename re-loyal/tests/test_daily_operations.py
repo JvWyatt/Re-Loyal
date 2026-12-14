@@ -135,7 +135,7 @@ def test_publish_current_form_updates_color_fields_and_same_object(setup,transpo
     obj=transport.resources['loyaltyObject/'+oid];cl=transport.resources['loyaltyClass/'+obj['classId']]
     assert cl['hexBackgroundColor']=='#BADA49'
     assert cl['textModulesData']==[{'id':'custom_0','header':'Horario','body':'De 9 a 18'}]
-    assert {m['id'] for m in obj['textModulesData']}=={'reward','remaining'}
+    assert obj['textModulesData']==[]   # premio y sellos restantes ya se ven en la tarjeta: no se repiten en los detalles
     assert obj['heroImage'] is None and obj['imageModulesData']==[]
 
 

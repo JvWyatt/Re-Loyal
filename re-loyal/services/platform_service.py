@@ -6,13 +6,13 @@ import re
 import secrets
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import uuid4
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from domain.program import (EnrollmentConflict, PlatformError, birth_date as clean_birth, default_program,
-                            email_address, phone, text, validate_program)
+                            email_address, phone, program_expired, text, validate_program)
 from repositories.platform import PlatformRepository
 from services.card_art import brand_defaults
 from repositories.jobs import enqueue as enqueue_job
@@ -258,7 +258,8 @@ class PlatformService:
         if not previous:
             raise PlatformError('Programa no disponible.')
         old = json.loads(previous['published']) if previous['published'] else None
-        changed = not old or economic(old) != economic(program)
+        # Una renovación (policy != finish) siempre abre condiciones nuevas, aunque premio y meta coincidan.
+        changed = policy != 'finish' or not old or economic(old) != economic(program)
         terms_id = previous['terms_id']
         if changed or not terms_id:
             # Cada cambio económico crea condiciones nuevas; las anteriores no se reescriben.
@@ -335,6 +336,8 @@ class PlatformService:
             if not row or not row['published']:
                 raise PlatformError('Programa no disponible.')
             p = json.loads(row['published'])
+            if program_expired(p) and not test_batch:
+                raise PlatformError('Este programa ya terminó. Pregunta en el negocio por el siguiente.')
             old = db.execute('SELECT id FROM cards WHERE business_id=? AND phone=?', (bid, number)).fetchone()
             if old:
                 if old['id'] == current_id:
@@ -452,6 +455,11 @@ class PlatformService:
             loyalty = LoyaltyPrograms(self)
             target_cycle = card['cycle']
             if kind == 'stamp':
+                published = db.execute('SELECT published FROM programs WHERE business_id=?', (bid,)).fetchone()
+                current = json.loads(published['published']) if published and published['published'] else {}
+                if program_expired(current):
+                    raise PlatformError('El programa caducó el ' + date.fromisoformat(current['valid_until']).strftime('%d/%m/%Y')
+                                        + '. Crea un nuevo programa para seguir dando sellos.')
                 if card['redeemed']:
                     raise PlatformError('Esta recompensa ya fue entregada.')
                 if card['stamps'] >= card['goal']:
@@ -570,19 +578,24 @@ class PlatformService:
                     + db.execute("SELECT COUNT(*) FROM earned_rewards WHERE business_id=? AND status='pending'", (bid,)).fetchone()[0]}
 
     def dashboard(self, bid):
-        '''Resumen del inicio: pocas cifras útiles para el dueño, calculadas en SQL.'''
+        """Resumen del inicio: cifras y datos de gráficas, calculados en SQL. Sin mensajería."""
         from datetime import date, timedelta
         today = date.today()
         since30 = (today - timedelta(days=29)).isoformat()
         since7 = (today - timedelta(days=6)).isoformat()
+        since8w = (today - timedelta(days=55)).isoformat()
         with self.repo.read() as db:
             customers = db.execute('''SELECT COUNT(*) AS total,
                 COALESCE(SUM(CASE WHEN created_at>=? THEN 1 ELSE 0 END),0) AS new30,
-                COALESCE(SUM(CASE WHEN redeemed=0 AND stamps>=goal THEN 1 ELSE 0 END),0) AS ready
+                COALESCE(SUM(CASE WHEN redeemed=0 AND stamps>=goal THEN 1 ELSE 0 END),0) AS ready,
+                COALESCE(SUM(CASE WHEN redeemed=0 AND stamps=0 THEN 1 ELSE 0 END),0) AS empty,
+                COALESCE(SUM(CASE WHEN redeemed=0 AND stamps>0 AND stamps<goal THEN 1 ELSE 0 END),0) AS growing
                 FROM cards WHERE business_id=?''', (since30, bid)).fetchone()
             by_day = {r['day']: r['n'] for r in db.execute(
                 '''SELECT day,SUM(quantity) AS n FROM movements WHERE business_id=? AND kind='stamp'
-                AND test=0 AND day>=? GROUP BY day''', (bid, since30))}
+                AND test=0 AND day>=? GROUP BY day''', (bid, since8w))}
+            joined = [r[0][:10] for r in db.execute(
+                'SELECT created_at FROM cards WHERE business_id=? AND created_at>=?', (bid, since8w))]
             active = db.execute('''SELECT COUNT(DISTINCT card_id) FROM movements WHERE business_id=?
                 AND kind='stamp' AND day>=?''', (bid, since30)).fetchone()[0]
             redeemed = db.execute("SELECT COUNT(*) FROM earned_rewards WHERE business_id=? AND status='redeemed'",
@@ -592,11 +605,37 @@ class PlatformService:
                 ORDER BY goal-stamps,stamps DESC,name LIMIT 5''', (bid,))]
         series = [{'day': (today - timedelta(days=i)).isoformat(),
                    'n': by_day.get((today - timedelta(days=i)).isoformat(), 0)} for i in range(13, -1, -1)]
+        # Visitas por día de la semana (últimas 8 semanas).
+        names = ('Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom')
+        weekday = [0] * 7
+        for day, n in by_day.items():
+            weekday[date.fromisoformat(day).weekday()] += n
+        weekdays = [{'label': names[i], 'n': weekday[i]} for i in range(7)]
+        # Clientes nuevos por semana (últimas 8 semanas, la última termina hoy).
+        weekly = [0] * 8
+        for day in joined:
+            index = (date.fromisoformat(day) - (today - timedelta(days=55))).days // 7
+            if 0 <= index < 8:
+                weekly[index] += 1
+        weeks = [{'label': (today - timedelta(days=55 - 7 * i)).strftime('%d/%m'), 'n': weekly[i]} for i in range(8)]
+        peak_week = max(weekly + [1])
+        points = [(round(10 + i * (280 / 7), 1), round(85 - 70 * w / peak_week, 1)) for i, w in enumerate(weekly)]
+        # Anillo de estados (circunferencia = 100).
+        total = customers['empty'] + customers['growing'] + customers['ready']
+        donut, offset = [], 0.0
+        for key, label in (('growing', 'En progreso'), ('ready', 'Listas para entregar'), ('empty', 'Sin sellos')):
+            value = customers[key]
+            share = round(100 * value / total, 1) if total else 0
+            donut.append({'key': key, 'label': label, 'n': value, 'share': share, 'offset': round(-offset, 1)})
+            offset += share
         return {'customers': customers['total'], 'new30': customers['new30'], 'ready': customers['ready'],
-                'active30': active, 'stamps30': sum(by_day.values()),
+                'active30': active, 'stamps30': sum(v for k, v in by_day.items() if k >= since30),
                 'stamps7': sum(v for k, v in by_day.items() if k >= since7),
                 'redeemed': redeemed, 'near': near, 'series': series,
-                'peak': max([d['n'] for d in series] + [1])}
+                'peak': max([d['n'] for d in series] + [1]),
+                'weekdays': weekdays, 'weekday_peak': max(weekday + [1]),
+                'weeks': weeks, 'week_points': points, 'week_line': ' '.join(f'{x},{y}' for x, y in points),
+                'week_peak': peak_week, 'donut': donut, 'donut_total': total}
 
     def card_count(self, bid):
         with self.repo.read() as db:

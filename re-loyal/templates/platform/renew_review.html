@@ -1,0 +1,20 @@
+{% extends 'platform/base.html' %}{% block content %}
+{% from 'platform/components.html' import icon %}
+{% set i = review.impact %}
+<div class="heading"><div><span class="eyebrow">Nuevo programa</span><h1>Revisar y confirmar</h1></div></div>
+{% if review.same %}<p class="notice">No cambias premio, promoción, sellos ni vigencia: solo se reiniciará el progreso de todos.</p>{% endif %}
+<section class="panel"><h2>Qué cambia</h2>
+{% for label,old,new in review.changes %}<div class="list-row change-row"><span><small>{{ label }}</small><strong>{{ new }}</strong></span><span class="was">antes: {{ old }}</span></div>{% endfor %}
+{% if review.design_pending %}<p class="hint">También se publicarán los cambios de diseño guardados en el borrador.</p>{% endif %}</section>
+<section class="panel"><h2>Clientes afectados</h2>
+<ul class="summary-list"><li><strong>{{ i.total }}</strong> tarjetas empiezan de nuevo en 0 · se conservan clientes e historial</li>
+<li><strong>{{ i.with_progress }}</strong> pierden el progreso actual (queda archivado)</li>
+<li><strong>{{ i.rewards_kept }}</strong> tienen un premio sin canjear: <em>se conserva</em> y podrás entregarlo desde Escanear</li>
+<li><strong>{{ i.in_wallet }}</strong> tarjetas de Google Wallet se actualizan sin descargarlas otra vez</li></ul>
+{% if i.clients %}<details><summary>Ver clientes con progreso o premio ({{ i.clients|length }})</summary><div class="recipient-list">{% for c in i.clients %}<div class="list-row"><span><strong>{{ c.name }}</strong></span><span class="badge {{ 'ok' if c.reward_waiting }}">{{ 'Premio por canjear' if c.reward_waiting else (c.stamps ~ '/' ~ c.goal) }}</span></div>{% endfor %}</div></details>{% endif %}</section>
+{% if form.get('announce')=='yes' %}<section class="panel"><h2>Mensaje</h2><div class="msg-preview"><strong>{{ form.get('header') }}</strong><p>{{ form.get('body') }}</p></div><p class="hint">Se enviará con notificación a {{ i.announce }} clientes con la tarjeta guardada en Google Wallet (máx. 3 avisos por tarjeta cada 24 h).{% if mode!='real' %} Modo local: no se enviará.{% endif %}</p></section>{% endif %}
+<form method="post" action="{{ url_for('business.renew_apply') }}" class="panel"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ token }}">
+{% for key in ['reward','conditions','goal','valid_until','announce','header','body','announce_until'] %}{% if form.get(key) %}<input type="hidden" name="{{ key }}" value="{{ form.get(key) }}">{% endif %}{% endfor %}
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Entiendo que se reiniciarán los sellos de {{ i.with_progress }} cliente(s). No se puede deshacer.</label>
+<div class="form-actions"><button>Aplicar nuevo programa</button><a class="button secondary" href="{{ url_for('business.renew') }}">Volver a editar</a></div></form>
+{% endblock %}

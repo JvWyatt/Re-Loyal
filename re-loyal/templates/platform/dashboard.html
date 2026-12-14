@@ -8,11 +8,30 @@
   <div class="stat"><span class="stat-icon">{{ icon('card') }}</span><strong>{{ stats.active30 }}</strong><span>Tarjetas activas</span><small>con visita en 30 días</small></div>
   <div class="stat {{ 'is-highlight' if stats.ready }}"><span class="stat-icon">{{ icon('gift') }}</span><strong>{{ stats.ready }}</strong><span>Por entregar</span><small>{{ stats.redeemed }} entregadas en total</small></div>
 </section>
-<section class="panel"><div class="heading"><h2>Sellos por día</h2><span class="hint">Últimos 14 días</span></div>
-  <div class="bars" role="img" aria-label="Sellos entregados cada día durante los últimos 14 días: {{ stats.series|map(attribute='n')|join(', ') }}">
-  {% for d in stats.series %}<div class="bar-col"><span class="bar-value">{{ d.n if d.n }}</span><div class="bar" style="height:{{ (d.n*100/stats.peak)|round|int if d.n else 3 }}%"></div><small>{{ d.day[8:] }}</small></div>{% endfor %}
-  </div></section>
-<section class="panel"><div class="heading"><h2>Cerca de su recompensa</h2><a class="quiet-link" href="{{ url_for('business.messages',segment='near') }}">Escribirles {{ icon('arrow') }}</a></div>
+<div class="chart-grid">
+  <section class="panel chart-wide"><div class="heading"><h2>Sellos por día</h2><span class="hint">Últimos 14 días</span></div>
+    <div class="bars" role="img" aria-label="Sellos entregados cada día durante los últimos 14 días: {{ stats.series|map(attribute='n')|join(', ') }}">
+    {% for d in stats.series %}<div class="bar-col"><span class="bar-value">{{ d.n if d.n }}</span><div class="bar" style="height:{{ (d.n*100/stats.peak)|round|int if d.n else 3 }}%"></div><small>{{ d.day[8:] }}</small></div>{% endfor %}
+    </div></section>
+  <section class="panel"><div class="heading"><h2>Estado de las tarjetas</h2></div>
+    <div class="donut-wrap">
+      <svg class="donut" viewBox="0 0 42 42" role="img" aria-label="Tarjetas: {% for s in stats.donut %}{{ s.label }} {{ s.n }}{{ ', ' if not loop.last }}{% endfor %}"><circle class="donut-track" cx="21" cy="21" r="15.9155"/>{% for s in stats.donut if s.n %}<circle class="donut-seg seg-{{ s.key }}" cx="21" cy="21" r="15.9155" stroke-dasharray="{{ s.share }} {{ 100-s.share }}" stroke-dashoffset="{{ s.offset }}"/>{% endfor %}<text x="21" y="22.5" text-anchor="middle" class="donut-total">{{ stats.donut_total }}</text></svg>
+      <ul class="legend">{% for s in stats.donut %}<li><i class="dot seg-{{ s.key }}"></i><span>{{ s.label }}</span><strong>{{ s.n }}</strong></li>{% endfor %}</ul>
+    </div></section>
+  <section class="panel"><div class="heading"><h2>Días más activos</h2><span class="hint">Últimas 8 semanas</span></div>
+    <div class="hbars" role="img" aria-label="Sellos por día de la semana: {% for d in stats.weekdays %}{{ d.label }} {{ d.n }}{{ ', ' if not loop.last }}{% endfor %}">
+    {% for d in stats.weekdays %}<div class="hbar"><span>{{ d.label }}</span><div class="hbar-track"><div class="hbar-fill {{ 'is-top' if d.n==stats.weekday_peak and d.n }}" style="width:{{ (d.n*100/stats.weekday_peak)|round|int }}%"></div></div><strong>{{ d.n }}</strong></div>{% endfor %}
+    </div></section>
+  <section class="panel chart-wide"><div class="heading"><h2>Clientes nuevos por semana</h2><span class="hint">Últimas 8 semanas</span></div>
+    <svg class="line-chart" viewBox="0 0 300 110" preserveAspectRatio="none" role="img" aria-label="Clientes nuevos por semana: {{ stats.weeks|map(attribute='n')|join(', ') }}">
+      <line x1="10" y1="85" x2="290" y2="85" class="axis"/>
+      <polygon class="area" points="10,85 {{ stats.week_line }} 290,85"/>
+      <polyline class="line" points="{{ stats.week_line }}"/>
+      {% for p in stats.week_points %}<circle class="pt" cx="{{ p[0] }}" cy="{{ p[1] }}" r="2.4" vector-effect="non-scaling-stroke"/>{% endfor %}
+    </svg>
+    <div class="line-labels">{% for w in stats.weeks %}<span><strong>{{ w.n }}</strong><small>{{ w.label }}</small></span>{% endfor %}</div></section>
+</div>
+<section class="panel"><div class="heading"><h2>Cerca de su recompensa</h2></div>
   {% for c in stats.near %}<a class="list-row row-link" href="{{ url_for('business.customer_detail',cid=c.id) }}"><span><strong>{{ c.name }}</strong><small>{{ 'Falta 1 sello' if c.goal-c.stamps==1 else 'Faltan ' ~ (c.goal-c.stamps) ~ ' sellos' }}</small></span><progress max="{{ c.goal }}" value="{{ c.stamps }}" aria-label="{{ c.stamps }} de {{ c.goal }}"></progress></a>
   {% else %}<p class="hint">Aún nadie está a punto de completar su tarjeta.</p>{% endfor %}</section>
 {% else %}

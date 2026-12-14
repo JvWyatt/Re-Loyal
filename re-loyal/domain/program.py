@@ -52,12 +52,18 @@ def contrast_color(background):
     return '#FFFFFF' if 1.05 / (luminance + .05) >= (luminance + .05) / .05 else '#000000'
 
 
+# El premio (título), el estado y los sellos restantes ya se ven en la propia tarjeta, y la descripción
+# se muestra al registrarse: no se repiten en los detalles de Wallet, que quedan para los mensajes.
+DETAIL_MODULES = ('conditions',)
+LEGACY_MODULES = ('reward', 'status', 'remaining', 'description')
+
+
 def information_fields(data):
-    """Hasta tres textos de detalles; no son código ni campos calculados editables."""
-    allowed = ('reward', 'status', 'remaining', 'description', 'conditions')
+    """Detalles opcionales: las condiciones y hasta tres textos propios. No son código ni campos calculados."""
     chosen = data.get('visible_fields', list(DEFAULT_VISIBLE))
-    if not isinstance(chosen, list) or len(chosen) > 5 or any(k not in allowed for k in chosen):
+    if not isinstance(chosen, list) or len(chosen) > 5 or any(k not in DETAIL_MODULES + LEGACY_MODULES for k in chosen):
         raise PlatformError('Campos visibles inválidos.')
+    chosen = [k for k in chosen if k in DETAIL_MODULES]  # los módulos duplicados se ignoran sin error
     custom = data.get('custom_fields', [])
     if not isinstance(custom, list) or len(custom) > 3:
         raise PlatformError('Puedes añadir hasta tres campos informativos.')
@@ -84,22 +90,14 @@ def information_fields(data):
 
 
 def class_modules(program):
-    visible = program.get('visible_fields', list(DEFAULT_VISIBLE))
-    # Las condiciones varían por ciclo: nunca se publican en la clase compartida.
-    modules = [{'id': 'description', 'header': 'Programa', 'body': program['description']}
-               ] if 'description' in visible else []
-    modules.extend({'id': f'custom_{i}', 'header': field['label'], 'body': field['value']}
-                   for i, field in enumerate(program.get('custom_fields', [])))
-    return modules
+    """Solo textos propios del negocio; la descripción del programa no se repite en la tarjeta."""
+    return [{'id': f'custom_{i}', 'header': field['label'], 'body': field['value']}
+            for i, field in enumerate(program.get('custom_fields', []))]
 
 
 def card_modules(program, card):
     visible = program.get('visible_fields', list(DEFAULT_VISIBLE))
-    state = 'Recompensa entregada' if card['redeemed'] else ('Recompensa disponible' if card['stamps'] >= card['goal'] else 'En progreso')
-    return [{'id': key, 'header': title, 'body': value} for key, title, value in (
-        ('reward', 'Recompensa', program['reward']), ('status', 'Estado', state),
-        ('remaining', 'Sellos restantes', str(max(0, card['goal'] - card['stamps']))),
-        ('conditions', 'Condiciones', program['conditions'])) if key in visible]
+    return [{'id': 'conditions', 'header': 'Condiciones', 'body': program['conditions']}] if 'conditions' in visible else []
 
 
 def text(value, label, limit=200):
@@ -174,6 +172,24 @@ def apple_settings(raw):
     return {'logo_text': logo_text, 'strip': strip}
 
 
+def valid_until(value):
+    """Fecha de caducidad opcional (YYYY-MM-DD). Vacío = programa de duración indefinida."""
+    value = (value or '').strip() if isinstance(value, str) or value is None else None
+    if value is None:
+        raise PlatformError('Vigencia inválida.')
+    if not value:
+        return ''
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise PlatformError('Vigencia: introduce una fecha válida.') from None
+
+
+def program_expired(program, today=None):
+    end = program.get('valid_until') or ''
+    return bool(end) and end < (today or date.today()).isoformat()
+
+
 def validate_program(data, *, strict=True):
     """`strict` valida lo que envía el comercio. Con `strict=False` (datos ya guardados) una cartilla
     antigua con más de 8 sellos se convierte en barra en lugar de bloquear el editor."""
@@ -218,6 +234,7 @@ def validate_program(data, *, strict=True):
     if not isinstance(special, bool):
         raise PlatformError('Opción de sello final inválida.')
     result['final_special'] = special
+    result['valid_until'] = valid_until(data.get('valid_until', ''))
     result['apple'] = apple_settings(data.get('apple'))
     result['visible_fields'], result['custom_fields'] = information_fields(data)
     return result
@@ -226,11 +243,11 @@ def validate_program(data, *, strict=True):
 def default_program(name='Gol Dorado', logo=''):
     return {'business': name, 'name': 'Club ' + name, 'goal': 7,
             'description': ('Un sello por cada día que alquiles una cancha.' if name == 'Gol Dorado'
-                            else 'Un sello por cada día que nos visites.'),
+                            else 'Un sello por cada visita.'),
             'reward': '1 hora de cancha' if name == 'Gol Dorado' else 'Un premio especial',
-            'conditions': 'Máximo un sello al día. Canjea la recompensa antes de comenzar el siguiente ciclo.',
+            'conditions': 'Un sello por visita y por día.',
             'primary': '#183E37', 'secondary': '#D9E9B4',
             'logo': logo or '/assets/gol_dorado_logo.png',
             'empty': '', 'stamp': '', 'final': '', 'reward_image': '', 'stamps_enabled': True,
-            'progress_style': 'stamps', 'stamp_icon': '', 'final_special': False, 'final_icon': '', 'apple': {'logo_text': '', 'strip': True},
+            'progress_style': 'stamps', 'valid_until': '', 'stamp_icon': '', 'final_special': False, 'final_icon': '', 'apple': {'logo_text': '', 'strip': True},
             'visible_fields': list(DEFAULT_VISIBLE), 'custom_fields': []}

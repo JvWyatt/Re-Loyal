@@ -121,9 +121,10 @@ def test_editor_is_direct_card_and_details_not_separate_preview(platform):
     assert 'name="stamps"' not in html and 'name="redeemed"' not in html
     assert 'id="panel-detalles"' in html
     # Los módulos opcionales existen ocultos hasta que se añaden; nunca son obligatorios por defecto.
-    for key in ('description', 'reward', 'conditions'):
-        assert f'data-detail-module="{key}" hidden' in html
-        assert f'data-visible-toggle="{key}" checked' not in html
+    assert 'data-detail-module="conditions" hidden' in html and 'data-visible-toggle="conditions" checked' not in html
+    # Lo que ya muestra la tarjeta (premio, estado, restantes, descripción) no se ofrece como detalle repetido.
+    for key in ('description', 'reward', 'status', 'remaining'):
+        assert f'data-detail-module="{key}"' not in html and f'data-module-add="{key}"' not in html
 
 
 def test_hidden_optional_details_keep_their_text_on_save(platform):

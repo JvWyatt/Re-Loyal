@@ -26,6 +26,10 @@ class WalletMessageRejected(WalletError):
     """Rechazo definitivo de addMessage; no confundir con un timeout incierto."""
 
 
+class WalletMessageUncertain(WalletError):
+    """El POST de addMessage pudo haberse aplicado: comprobar con GET, nunca reenviar a ciegas."""
+
+
 def payloads(card, ids, config):
     loyalty_class = {
         'id': ids['class_id'], 'issuerName': card['business'],
@@ -181,6 +185,8 @@ class GoogleWallet:
                     self.verify_native_balances(actual, card, program)
                     return actual.get('hasUsers') is True
             actual = self.resource_data(response)
+            if 'validTimeInterval' not in body and actual.get('validTimeInterval'):
+                body['validTimeInterval'] = None  # el programa pasó a ser indefinido: se retira la caducidad
             # El nombre es editable por el titular autenticado; identidad y QR no lo son.
             expected = dict(body, accountName=actual.get('accountName'))
             self.verify_object(actual, expected)
@@ -232,60 +238,135 @@ class GoogleWallet:
             raise WalletError('Google no confirmó el saldo de sellos. Reintenta la sincronización.')
 
     def message(self, class_id, object_id, card_id, message_id, header, body, *, reconcile=False,
-                message_type='TEXT_AND_NOTIFY', owned_messages=()):
-        """Mensaje por objeto, nunca por clase: sin notificar a otros clientes."""
+                message_type='TEXT_AND_NOTIFY', owned_messages=(), text_fallback=True,
+                legacy_prefixes=()):
+        """`AddMessage` nativo sobre un único objeto (nunca sobre la clase, para no avisar a otros clientes).
+
+        Devuelve 'accepted' (con aviso si `message_type` es TEXT_AND_NOTIFY), 'accepted_text' (Google
+        agotó el cupo de avisos del pase y el mensaje se añadió como TEXT) o 'absent' (solo con
+        `reconcile`: Google no lo tiene). Excepciones:
+        - WalletMessageRejected: rechazo definitivo; no hay mensaje en el pase.
+        - WalletMessageUncertain: el POST pudo llegar; comprobar con `reconcile`, nunca reenviar.
+        - WalletError: fallo anterior al POST (red, cuota de la API); se puede reintentar.
+        `owned_messages` (más antiguos primero) son mensajes propios que pueden retirarse si el pase
+        alcanza el máximo de 10; los mensajes ajenos nunca se tocan.
+        """
+        _, credentials = self.load_credentials()
+        posted = False
+        try:
+            with self.authorized_session(credentials) as session:
+                resource = 'loyaltyObject/' + object_id
+                actual = self.resource_data(self.request(session, 'GET', resource))
+                expected = {'id': object_id, 'classId': class_id, 'accountId': card_id,
+                            'accountName': actual.get('accountName'), 'state': 'ACTIVE',
+                            'barcode': {'value': card_id}}
+                self.verify_object(actual, expected)
+                messages = actual.get('messages') or []
+                if not isinstance(messages, list) or any(not isinstance(m, dict) for m in messages):
+                    raise WalletError('Google devolvió mensajes inválidos.')
+                existing = [m for m in messages if m.get('id') == message_id]
+                if existing:
+                    if any(m.get('header') != header or m.get('body') != body for m in existing):
+                        raise WalletMessageRejected('ID de mensaje con contenido distinto. No se envió.')
+                    return 'accepted'
+                if reconcile:
+                    return 'absent'  # Nunca reenviar un POST cuyo resultado se desconoce.
+                if actual.get('hasUsers') is not True:
+                    raise WalletMessageRejected('El pase no está guardado en una cuenta Google.')
+                if message_type not in ('TEXT', 'TEXT_AND_NOTIFY'):
+                    raise WalletMessageRejected('Tipo de mensaje no válido.')
+                if len(messages) >= 10:
+                    # Se libera sitio solo con mensajes propios, del más antiguo al más reciente.
+                    owned = [(m['id'], m['header'], m['body']) for m in owned_messages if m['id'] != message_id]
+                    kept = list(messages)
+                    for key in owned:
+                        if len(kept) < 10:
+                            break
+                        kept = [m for m in kept if (m.get('id'), m.get('header'), m.get('body')) != key]
+                    if len(kept) >= 10:
+                        raise WalletMessageRejected(
+                            'El pase ya tiene diez mensajes y ninguno es retirable. No se eliminaron mensajes existentes.')
+                    result = self.resource_data(self.request(session, 'PATCH', resource, {'messages': kept}))
+                    if len(result.get('messages') or []) != len(kept):
+                        raise WalletError('Limpieza de mensajes anteriores no confirmada; se reintentará.')
+                kind = message_type
+                while True:
+                    posted = True
+                    response = self.request(session, 'POST', resource + '/addMessage', {
+                        'message': {'id': message_id, 'header': header, 'body': body, 'messageType': kind}},
+                        allowed=(400, 401, 403, 404, 409, 429, 500, 502, 503, 504))
+                    if response.status_code < 400:
+                        break
+                    detail = self.error_text(response)
+                    if response.status_code >= 500:
+                        raise WalletMessageUncertain('Google no confirmó el mensaje.')
+                    posted = False  # Un rechazo explícito significa que no se añadió.
+                    if kind == 'TEXT_AND_NOTIFY' and ('quota' in detail or response.status_code == 429):
+                        if text_fallback:
+                            kind = 'TEXT'  # Cupo de 3 avisos en 24 h agotado: el mensaje se añade sin aviso.
+                            continue
+                        raise WalletMessageRejected('Google agotó el cupo de avisos de este pase (3 cada 24 h).')
+                    if response.status_code == 429:
+                        raise WalletError('Google limitó las solicitudes; se reintentará.')
+                    raise WalletMessageRejected(f'Google rechazó el mensaje (HTTP {response.status_code}).')
+                result = self.resource_data(response).get('resource', {})
+                returned = result.get('messages') or [] if isinstance(result, dict) else []
+                if not isinstance(result, dict) or result.get('id') != object_id or not any(
+                        isinstance(m, dict) and m.get('id') == message_id and m.get('body') == body
+                        and m.get('header') == header for m in returned):
+                    raise WalletMessageUncertain('Google no confirmó el mensaje.')
+                outcome = 'accepted' if kind == message_type else 'accepted_text'
+                if legacy_prefixes:
+                    # Mensajes propios del sistema anterior (prefijo `reloyal-`): se retiran por su ID, no por antigüedad.
+                    try:
+                        self.remove_messages(class_id, object_id, card_id, (), prefixes=legacy_prefixes)
+                    except WalletError:
+                        pass  # el siguiente envío lo intenta de nuevo; el mensaje nuevo ya está aceptado
+                return outcome
+        except WalletMessageUncertain:
+            raise
+        except (WalletMessageRejected,):
+            raise
+        except WalletError as problem:
+            if posted:
+                raise WalletMessageUncertain(str(problem)) from None
+            raise
+
+    def remove_messages(self, class_id, object_id, card_id, ids, *, prefixes=()):
+        """Retira del pase solo los mensajes con esos IDs propios (o prefijo propio heredado).
+
+        Envía únicamente `{'messages': [...]}`: ningún campo permanente (módulos de texto, saldo,
+        título, QR, imágenes) forma parte de la petición. Devuelve cuántos mensajes se retiraron.
+        """
         _, credentials = self.load_credentials()
         with self.authorized_session(credentials) as session:
             resource = 'loyaltyObject/' + object_id
-            actual = self.resource_data(self.request(session, 'GET', resource))
-            expected = {'id': object_id, 'classId': class_id, 'accountId': card_id,
-                        'accountName': actual.get('accountName'), 'state': 'ACTIVE',
-                        'barcode': {'value': card_id}}
-            self.verify_object(actual, expected)
+            response = self.request(session, 'GET', resource, allowed=(404,))
+            if response.status_code == 404:
+                return 0
+            actual = self.resource_data(response)
+            if (actual.get('id'), actual.get('classId'), actual.get('accountId')) != (object_id, class_id, card_id):
+                raise WalletError('Identidad del pase no coincide. No se modificó ningún mensaje.')
             messages = actual.get('messages') or []
             if not isinstance(messages, list) or any(not isinstance(m, dict) for m in messages):
                 raise WalletError('Google devolvió mensajes inválidos.')
-            # Solo IDs acreditados en nuestro historial, nunca un barrido por prefijo.
-            owned = {(m['id'],m['header'],m['body']) for m in owned_messages if m['id'] != message_id}
-            def clean(items):
-                kept = [m for m in items if (m.get('id'),m.get('header'),m.get('body')) not in owned]
-                if len(kept) != len(items):
-                    result = self.resource_data(self.request(session, 'PATCH', resource, {'messages': kept}))
-                    returned = result.get('messages') or []
-                    if returned != kept:
-                        raise WalletError('Limpieza del mensaje anterior no confirmada; comprobar sin reenviar.')
-                return kept
-            existing = [m for m in messages if m.get('id') == message_id]
-            if existing:
-                if any(m.get('header') != header or m.get('body') != body for m in existing):
-                    raise WalletMessageRejected('ID de mensaje con contenido distinto. No se envió.')
-                clean(messages)
-                return 'accepted'
-            if reconcile:
-                return 'unknown'  # Nunca reenviar un POST cuyo resultado se desconoce.
-            if actual.get('hasUsers') is not True:
-                raise WalletMessageRejected('El pase no está guardado en una cuenta Google.')
-            if len(messages) >= 10:
-                messages = clean(messages)
-                if len(messages) >= 10:
-                    raise WalletMessageRejected('El pase ya contiene diez mensajes ajenos. No se eliminaron mensajes existentes.')
-            if message_type not in ('TEXT','TEXT_AND_NOTIFY'):
-                raise WalletMessageRejected('Tipo de mensaje no válido.')
-            response = self.request(session, 'POST', resource + '/addMessage', {
-                'message': {'id': message_id, 'header': header, 'body': body,
-                             'messageType': message_type}}, allowed=(400, 401, 403, 404, 409, 429))
-            if response.status_code >= 400:
-                raise WalletMessageRejected(f'Google rechazó el mensaje (HTTP {response.status_code}). No se confirmó envío.')
-            result = self.resource_data(response).get('resource', {})
-            if not isinstance(result, dict) or result.get('id') != object_id:
-                raise WalletError('Respuesta de mensaje no confirmada. Comprueba su estado antes de otro envío.')
-            returned_messages = result.get('messages') or []
-            if not isinstance(returned_messages, list) or not any(
-                    isinstance(m, dict) and m.get('id') == message_id and m.get('body') == body
-                    and m.get('header') == header for m in returned_messages):
-                raise WalletError('Google no confirmó el mensaje. No se reenvía automáticamente.')
-            clean(returned_messages)
-            return 'accepted'
+            wanted = set(ids)
+            kept = [m for m in messages if m.get('id') not in wanted
+                    and not any(str(m.get('id', '')).startswith(prefix) for prefix in prefixes)]
+            if len(kept) == len(messages):
+                return 0
+            result = self.resource_data(self.request(session, 'PATCH', resource, {'messages': kept}))
+            returned = result.get('messages') or []
+            if [m.get('id') for m in returned] != [m.get('id') for m in kept]:
+                raise WalletError('Google no confirmó la retirada del mensaje; se reintentará.')
+            return len(messages) - len(kept)
+
+    @staticmethod
+    def error_text(response):
+        try:
+            return json.dumps(response.json()).lower()
+        except (ValueError, TypeError, AttributeError):
+            return ''
 
     @staticmethod
     def verify_object(actual, expected):

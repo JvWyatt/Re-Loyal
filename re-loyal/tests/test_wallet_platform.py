@@ -165,7 +165,7 @@ def test_simple_design_removes_banner_and_keeps_recovery_link(setup,transport):
     body=transport.resources['loyaltyObject/'+oid]
     # La cartilla usa el dominio público de recursos aunque la URL de la tarjeta sea local.
     assert body['heroImage']['sourceUri']['uri'].startswith('https://assets.example.test/art/terms/')
-    assert body['linksModuleData']['uris'][0]['uri']=='http://192.168.1.20:5000/p/gol-dorado'
+    assert not body.get('linksModuleData')   # los detalles quedan para los mensajes: sin enlaces
 
 
 def test_card_id_only_appears_under_the_qr(setup,transport):

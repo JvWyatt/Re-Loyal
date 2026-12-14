@@ -19,6 +19,7 @@ from config import Config
 from domain.program import DEFAULT_VISIBLE, PlatformError, default_program
 from repositories.migrations import CURRENT_VERSION, _upgrade, migrate
 from services.loyalty_programs import LoyaltyPrograms
+from services.wallet_design import MAPPER_VERSION
 from services.wallet_worker import WalletWorker
 from tests.test_platform import actor, enroll, login, platform
 from tests.test_wallet_platform import setup, transport
@@ -56,7 +57,7 @@ def test_v6_migration_snapshots_terms_rewards_and_keeps_jobs(tmp_path):
     path = tmp_path / 'v5.sqlite3'
     v5_database(path, program)
     backups = migrate(path)
-    assert len(backups) == 4
+    assert len(backups) == 6
     with sqlite3.connect(path) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == CURRENT_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
@@ -117,8 +118,10 @@ def test_deleting_customer_cleans_every_new_child_table(platform):
         db.execute('UPDATE cards SET stamps=goal WHERE id=?', (cid,))
         loyalty.archive(db, store._card(db, bid, cid), 'prueba', aid, None)
     store.update_customer(bid, cid, {'name': 'Nombre auditado', 'phone': '541112345678'})
-    from services.messaging import Messaging
-    Messaging(store).prepare(bid, aid, 'all', None, 'Aviso de prueba', [cid])
+    with store.repo.transaction() as db:
+        db.execute("INSERT INTO message_drafts(id,business_id,actor_id,segment,body,status,created_at,header) "
+                   "VALUES('d1',?,?,'all','Aviso de prueba','sent','now','Aviso')", (bid, aid))
+        db.execute("INSERT INTO message_recipients(id,draft_id,business_id,card_id) VALUES('r1','d1',?,?)", (bid, cid))
     assert store.delete_customer(bid, cid, aid) is False
     with store.repo.read() as db:
         for table in ('cards', 'earned_rewards', 'card_archive', 'customer_audit',
@@ -141,7 +144,7 @@ def test_graphical_stamp_hero_is_public_immutable_art(setup, transport):
     with store.repo.read() as db:
         revision = db.execute('SELECT revision FROM programs WHERE business_id=?', (bid,)).fetchone()[0]
     # `?r=` versiona la URL por revisión de diseño: Google cachea por URL.
-    assert transport.resources['loyaltyObject/' + object_id]['heroImage']['sourceUri']['uri'] == f'{expected}?r={revision}-4'
+    assert transport.resources['loyaltyObject/' + object_id]['heroImage']['sourceUri']['uri'] == f'{expected}?r={revision}-{MAPPER_VERSION}'
     app = create_app(store.config, database_path=store.repo.path)
     response = app.test_client().get(f'/art/terms/{card["terms_id"]}/0.png')
     assert response.status_code == 200

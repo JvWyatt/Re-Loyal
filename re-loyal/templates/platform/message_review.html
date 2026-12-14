@@ -1,0 +1,15 @@
+{% extends 'platform/base.html' %}{% block content %}
+{% from 'platform/components.html' import icon %}
+<div class="heading"><div><span class="eyebrow">Revisar envío</span><h1>Confirmar mensaje</h1></div></div>
+<section class="panel"><div class="msg-preview"><strong>{{ header }}</strong><p>{{ body }}</p></div>
+  <ul class="summary-list">
+    <li><strong>{{ summary.send }}</strong> tarjetas recibirán el mensaje en sus detalles</li>
+    {% if notify %}<li><strong>{{ summary.notice }}</strong> con notificación en el teléfono</li>{% if summary.silent %}<li><strong>{{ summary.silent }}</strong> sin aviso: ya recibieron {{ notify_limit }} en 24 h (Google); solo verán el mensaje</li>{% endif %}{% else %}<li>Sin notificación: solo aparecerá en los detalles</li>{% endif %}
+    {% if summary.replaces %}<li><strong>{{ summary.replaces }}</strong> sustituyen su mensaje temporal activo (solo ese; las condiciones no cambian)</li>{% endif %}
+    <li class="muted">{{ ('Caduca el ' ~ expires_on[8:] ~ '/' ~ expires_on[5:7] ~ '/' ~ expires_on[:4]) if expires_on else 'Sin caducidad: queda hasta que lo sustituyas o retires' }}</li>
+    {% if summary.skipped %}<li class="muted"><strong>{{ summary.skipped }}</strong> se omiten: sin pase guardado en Google Wallet</li>{% endif %}
+  </ul>
+  <form method="post" action="{{ url_for('business.message_send') }}" class="form-actions"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="segment" value="{{ segment }}"><input type="hidden" name="option" value="{{ option }}"><input type="hidden" name="expires_on" value="{{ expires_on }}"><input type="hidden" name="header" value="{{ header }}"><input type="hidden" name="body" value="{{ body }}">{% if notify %}<input type="hidden" name="notify" value="yes">{% endif %}{% for i in ids %}<input type="hidden" name="cards" value="{{ i }}">{% endfor %}
+    <button>{{ icon('megaphone') }} Confirmar y enviar</button><a class="button secondary" href="{{ url_for('business.messages', segment=segment, option=option) }}">Volver</a></form>
+  <p class="hint">Un mensaje enviado no se puede retirar desde aquí.</p></section>
+{% endblock %}

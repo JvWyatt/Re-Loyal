@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from repositories.schema import SCHEMA, CAMPAIGNS
 
-CURRENT_VERSION = 9
+CURRENT_VERSION = 11
 
 JOBS = '''
 CREATE TABLE wallet_jobs (
@@ -158,6 +158,42 @@ def _upgrade(db, target):
           FOREIGN KEY(business_id,draft_id) REFERENCES message_drafts(business_id,id),
           UNIQUE(draft_id,card_id));
         CREATE INDEX message_recipients_card ON message_recipients(business_id,card_id)
+        ''')
+    elif target == 10:
+        # Aditiva: mensajes nativos de Google Wallet (cabecera, tipo y estado por destinatario)
+        # y registro de renovaciones de programa. No se reescribe ninguna fila existente.
+        statements(db, '''
+        ALTER TABLE message_drafts ADD COLUMN header TEXT NOT NULL DEFAULT '';
+        ALTER TABLE message_drafts ADD COLUMN notify INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE message_drafts ADD COLUMN kind TEXT NOT NULL DEFAULT 'message';
+        ALTER TABLE message_recipients ADD COLUMN message_id TEXT;
+        ALTER TABLE message_recipients ADD COLUMN notify INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE message_recipients ADD COLUMN error TEXT;
+        ALTER TABLE message_recipients ADD COLUMN queued_at INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE message_recipients ADD COLUMN attempted_at INTEGER;
+        ALTER TABLE message_recipients ADD COLUMN lease_until INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE message_recipients ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX message_recipients_quota ON message_recipients(card_id,queued_at);
+        CREATE TABLE program_renewals(id TEXT PRIMARY KEY,business_id TEXT NOT NULL REFERENCES businesses(id),
+          actor_id TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,name TEXT NOT NULL,
+          previous_terms_id TEXT,terms_id TEXT,affected INTEGER NOT NULL DEFAULT 0,
+          with_progress INTEGER NOT NULL DEFAULT 0,rewards_kept INTEGER NOT NULL DEFAULT 0,draft_id TEXT);
+        CREATE INDEX program_renewals_business ON program_renewals(business_id,created_at)
+        ''')
+    elif target == 11:
+        # Un único mensaje temporal activo por tarjeta: marca de activo, caducidad y retirada con motivo.
+        # No se borra nada; el último mensaje aceptado de cada tarjeta pasa a ser el activo.
+        statements(db, '''
+        ALTER TABLE message_drafts ADD COLUMN expires_on TEXT;
+        ALTER TABLE message_recipients ADD COLUMN active INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE message_recipients ADD COLUMN expires_at INTEGER;
+        ALTER TABLE message_recipients ADD COLUMN retired_at INTEGER;
+        ALTER TABLE message_recipients ADD COLUMN retired_reason TEXT;
+        ALTER TABLE message_recipients ADD COLUMN retire_pending INTEGER NOT NULL DEFAULT 0;
+        UPDATE message_recipients SET active=1 WHERE id IN (SELECT id FROM (SELECT id,ROW_NUMBER() OVER
+          (PARTITION BY card_id ORDER BY queued_at DESC,rowid DESC) AS rn FROM message_recipients
+          WHERE status='accepted') WHERE rn=1);
+        CREATE INDEX message_recipients_active ON message_recipients(card_id) WHERE active=1
         ''')
 
 

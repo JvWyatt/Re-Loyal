@@ -57,7 +57,7 @@ def test_v7_migration_is_additive_and_preserves_every_account(tmp_path):
         before = db.execute('SELECT id,email,password_hash,role,business_id FROM users').fetchall()
         movements = db.execute('SELECT COUNT(*) FROM movements').fetchone()[0]
     backups = migrate(path)
-    assert [b.name for b in backups] == ['v6.pre-v7.sqlite3', 'v6.pre-v8.sqlite3', 'v6.pre-v9.sqlite3']
+    assert [b.name for b in backups] == ['v6.pre-v7.sqlite3', 'v6.pre-v8.sqlite3', 'v6.pre-v9.sqlite3', 'v6.pre-v10.sqlite3', 'v6.pre-v11.sqlite3']
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT id,email,password_hash,role,business_id FROM users').fetchall() == before
         assert db.execute("SELECT access,disabled FROM users").fetchall() == [('owner', 0)]

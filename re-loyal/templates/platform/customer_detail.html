@@ -22,6 +22,19 @@
     </form>
   </section>
 </div>
+<section class="panel"><div class="heading"><h2>Mensaje</h2>{% if card.has_users and not card.test_batch %}<span class="badge ok">Pase guardado</span>{% else %}<span class="badge">Sin pase en Wallet</span>{% endif %}</div>
+{% if card.has_users and not card.test_batch and can_send %}<form method="post" action="{{ url_for('business.customer_message',cid=card.id) }}" data-messages><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ token }}">
+  <label>Título<input name="header" maxlength="{{ header_max }}" required></label>
+  <label>Mensaje<textarea name="body" maxlength="{{ max_body }}" rows="2" required></textarea></label>
+  <label class="check"><input type="checkbox" name="notify" value="yes" checked> Avisar al teléfono</label>
+  <label>Caduca (opcional)<input type="date" name="expires_on" min="{{ today }}"></label>
+  <p class="hint">Sustituye al mensaje temporal anterior de esta tarjeta. Las condiciones no cambian.</p>
+  <div class="form-actions"><button>Enviar mensaje</button></div></form>
+{% else %}<p class="hint">{{ 'Necesita Google Wallet real.' if not can_send else 'Podrás escribirle cuando guarde su tarjeta en Google Wallet.' }}</p>{% endif %}
+{% set live = messages|selectattr('active')|list %}
+{% if live %}<div class="list-row"><span><strong>Activo ahora:</strong> {{ live[0].header }}<small>{{ live[0].body|truncate(60) }}{% if live[0].expires_on %} · caduca {{ live[0].expires_on[8:] }}/{{ live[0].expires_on[5:7] }}{% endif %}</small></span><form method="post" action="{{ url_for('business.customer_message_retire',cid=card.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="quiet">Retirar</button></form></div>{% endif %}
+{% for m in messages %}<a class="list-row row-link" href="{{ url_for('business.message_detail',draft=m.id) }}"><span><strong>{{ m.header or 'Mensaje' }}</strong><small>{{ m.body|truncate(60) }}</small></span><span class="row-end"><span class="badge {{ 'ok' if m.status=='accepted' }}">{{ statuses[m.status] }}</span><small>{{ m.created_at[:10] }}</small></span></a>{% endfor %}
+</section>
 <section class="panel"><div class="heading"><h2>Historial</h2><span class="badge">{{ history|length }}</span></div>
 {% for item in history[:20] %}<div class="list-row"><span><strong>{{ 'Sello' if item.kind=='stamp' else 'Recompensa entregada' }}</strong><small>Tarjeta n.º {{ item.cycle }}</small></span><time>{{ item.created_at[:10] }}</time></div>{% else %}<p class="hint">Sin movimientos todavía.</p>{% endfor %}</section>
 <section class="panel danger-zone"><a class="danger-link" href="{{ url_for('business.delete_customer', cid=card.id) }}">{{ icon('trash') }} Eliminar cliente</a></section>
